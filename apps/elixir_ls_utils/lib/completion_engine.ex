@@ -669,7 +669,7 @@ defmodule ElixirLS.Utils.CompletionEngine do
 
   defp expand_attribute(
          hint,
-         %State.Env{attributes: attributes} = env,
+         %State.Env{attributes: attributes, function: function},
          %Metadata{} = _metadata
        ) do
     attribute_names =
@@ -677,16 +677,10 @@ defmodule ElixirLS.Utils.CompletionEngine do
       |> Enum.map(fn %State.AttributeInfo{name: name} -> name end)
 
     attribute_names =
-      case env do
-        %State.Env{function: {_fun, _arity}} ->
-          attribute_names
-
-        %State.Env{module: module} when not is_nil(module) ->
-          # include module attributes in module scope
-          attribute_names ++ BuiltinAttributes.all()
-
-        _ ->
-          []
+      if match?({_fun, _arity}, function) do
+        attribute_names
+      else
+        attribute_names ++ BuiltinAttributes.all()
       end
 
     for(
