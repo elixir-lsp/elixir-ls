@@ -18,6 +18,7 @@
 #### Fixes
 
 - Preserve integer types inferred from ranges in function specs.
+- Fixed a language server hang on typespecs with an invalid remote such as `t.Foo` or `module().Foo`
 - Fixed a language server crash when a formatter plugin is listed in `.formatter.exs` of a non-mix project. Loading the formatter no longer triggers a project compile in the server process
 - Fixed `GenLSP.Structures.*` "module is not available" crashes in projects that depend on `gen_lsp`
 - Fixed a build crash when a Mix compiler returns diagnostics that are not `Mix.Task.Compiler.Diagnostic` structs
