@@ -131,8 +131,9 @@ defmodule ElixirLS.LanguageServer.Providers.Completion do
     lines = SourceFile.lines(text)
     line_text = Enum.at(lines, line - 1, "")
 
-    text_before_cursor = String.slice(line_text, 0, character - 1)
-    text_after_cursor = String.slice(line_text, (character - 1)..-1//1)
+    {_, cursor} = SourceFile.grapheme_position(lines, {line, character})
+    text_before_cursor = String.slice(line_text, 0, cursor - 1)
+    text_after_cursor = String.slice(line_text, (cursor - 1)..-1//1)
 
     full_text_before_cursor =
       if line >= 2 do
@@ -254,7 +255,7 @@ defmodule ElixirLS.LanguageServer.Providers.Completion do
       scope: scope,
       module: env.module,
       line: line,
-      character: character,
+      lsp_character: SourceFile.line_length_utf16(text_before_cursor),
       do_block_indent: do_block_indent,
       line_indent: line_indent
     }
@@ -273,7 +274,7 @@ defmodule ElixirLS.LanguageServer.Providers.Completion do
     required_alias = Keyword.get(options, :auto_insert_required_alias, true)
 
     items =
-      ElixirLS.LanguageServer.Providers.Completion.Suggestion.suggestions(text, line, character,
+      ElixirLS.LanguageServer.Providers.Completion.Suggestion.suggestions(text, line, cursor,
         required_alias: required_alias,
         metadata: metadata
       )
@@ -389,12 +390,12 @@ defmodule ElixirLS.LanguageServer.Providers.Completion do
                        start: %GenLSP.Structures.Position{
                          line: context.line - 1,
                          character:
-                           context.character - String.length(hint) - 1 -
+                           context.lsp_character - String.length(hint) -
                              max(context.line_indent - context.do_block_indent, 0)
                        },
                        end: %GenLSP.Structures.Position{
                          line: context.line - 1,
-                         character: context.character - 1
+                         character: context.lsp_character
                        }
                      },
                      new_text: "#{keyword}\n  "
@@ -413,12 +414,12 @@ defmodule ElixirLS.LanguageServer.Providers.Completion do
                      start: %GenLSP.Structures.Position{
                        line: context.line - 1,
                        character:
-                         context.character - String.length(hint) - 1 -
+                         context.lsp_character - String.length(hint) -
                            max(context.line_indent - context.do_block_indent, 0)
                      },
                      end: %GenLSP.Structures.Position{
                        line: context.line - 1,
-                       character: context.character - 1
+                       character: context.lsp_character
                      }
                    },
                    new_text: "end\n"
@@ -563,12 +564,12 @@ defmodule ElixirLS.LanguageServer.Providers.Completion do
         start: %GenLSP.Structures.Position{
           line: context.line - 1,
           character:
-            context.character - String.length(hint) - 1 -
+            context.lsp_character - String.length(hint) -
               max(context.line_indent - context.do_block_indent, 0)
         },
         end: %GenLSP.Structures.Position{
           line: context.line - 1,
-          character: context.character - 1
+          character: context.lsp_character
         }
       },
       new_text: new_text
@@ -997,11 +998,11 @@ defmodule ElixirLS.LanguageServer.Providers.Completion do
              range: %GenLSP.Structures.Range{
                start: %GenLSP.Structures.Position{
                  line: context.line - 1,
-                 character: context.character - 1 - String.length(context.prefix)
+                 character: context.lsp_character - SourceFile.line_length_utf16(context.prefix)
                },
                end: %GenLSP.Structures.Position{
                  line: context.line - 1,
-                 character: context.character - 1
+                 character: context.lsp_character
                }
              },
              new_text: "#{name}: "

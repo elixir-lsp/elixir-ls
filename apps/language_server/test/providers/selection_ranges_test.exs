@@ -29,6 +29,12 @@ defmodule ElixirLS.LanguageServer.Providers.SelectionRangesTest do
     end
   end
 
+  test "selection extends to the end of a line with combining identifiers" do
+    ranges = get_ranges("थि = 1; थि", 0, 8)
+    assert_range(ranges, range(0, 8, 0, 10))
+    assert_range(ranges, range(0, 0, 0, 10))
+  end
+
   describe "token pair ranges" do
     test "brackets nested cursor inside" do
       text = """

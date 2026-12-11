@@ -10,6 +10,15 @@ defmodule ElixirLS.LanguageServer.Providers.HoverTest do
     Path.join(__DIR__, "../../../..") |> Path.expand() |> maybe_convert_path_separators()
   end
 
+  test "hover resolves the right symbol after combining identifiers and a ZWJ emoji" do
+    text = ~s|थि = "👩‍💻"; थि; IO.inspect(थि)|
+    parser_context = ParserContextBuilder.from_string(text)
+    {line, char} = SourceFile.lsp_position_to_elixir(text, {0, 18})
+    assert {:ok, %{range: range}} = Hover.hover(parser_context, line, char)
+    assert range.start.character == 18
+    assert range.end.character == 20
+  end
+
   test "blank hover" do
     text = """
     defmodule MyModule do

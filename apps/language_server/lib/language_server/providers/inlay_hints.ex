@@ -55,12 +55,12 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   @max_hints 1000
   @default_max_label_length 60
   # Time a request may spend on type hints before it returns what it has.
-  @budget_ms 2_000
+  @budget_ms 500
   # Time after which the request is stopped.
-  @hard_limit_ms 10_000
+  @hard_limit_ms 5_000
   # Memory a request may allocate on top of what its process already holds:
-  # 2 GB on a 64 bit VM. A runaway expansion passes this in seconds.
-  @max_heap_growth_words 256 * 1024 * 1024
+  # 512 MiB on a 64 bit VM. A runaway expansion passes this in seconds.
+  @max_heap_growth_words 64 * 1024 * 1024
 
   # Macros whose first argument is a definition head, not a call.
   @def_forms ~w(def defp defmacro defmacrop defguard defguardp defdelegate)a
@@ -125,13 +125,11 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   end
 
   defp compute_hints(context, range, config, deadline) do
-    lines = SourceFile.lines(context.source_file)
-    tokens = tokenize(context.source_file.text)
-    doc = %{lines: lines, fixes: column_fixes(context.source_file.text, tokens)}
+    doc = SourceFile.position_index(context.source_file.text)
     # Clamp the requested range to the first @max_range_lines so whole-document
     # clients (Neovim/helix/emacs) on large files still get hints for the
     # clamped window instead of nothing.
-    {range_start, range_end} = clamp_range(elixir_range(lines, range))
+    {range_start, range_end} = clamp_range(elixir_range(doc, range))
 
     # One per-request context (request-scoped, process-dictionary caches inside
     # the facade). Built once here, in the request process, and threaded into
@@ -142,7 +140,15 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
     # of the budget.
     param_hints =
       if config.parameter_names.enabled,
-        do: parameter_hints(ctx, context, tokens, doc, range_start, range_end),
+        do:
+          parameter_hints(
+            ctx,
+            context,
+            tokenize(context.source_file.text),
+            doc,
+            range_start,
+            range_end
+          ),
         else: []
 
     var_hints =
@@ -187,7 +193,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
           end
       },
       parameter_names: %{
-        enabled: bool(Map.get(param, "enabled"), true)
+        enabled: bool(Map.get(param, "enabled"), false)
       }
     }
   end
@@ -291,7 +297,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
     |> variables()
     |> Enum.flat_map(&occurrences(&1, config))
     |> Enum.filter(fn {pos, _var} ->
-      in_range?(grapheme_position(doc, pos), range_start, range_end)
+      in_range?(pos, range_start, range_end)
     end)
     |> Enum.reject(fn {pos, _var} -> MapSet.member?(obvious, pos) end)
     |> Enum.uniq_by(fn {pos, _var} -> pos end)
@@ -474,8 +480,8 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
             end),
          true <- source_rank <= config.minimum_rank do
       # The tokenizer advances the column by codepoints over an identifier,
-      # so the end of the name is its codepoint count away (see column_fixes/2).
-      token_length = name |> Atom.to_string() |> String.to_charlist() |> length()
+      # so the end of the name is its codepoint count away.
+      token_length = SourceFile.identifier_length(name)
 
       %InlayHint{
         position: lsp_position(doc, line, column + token_length),
@@ -504,7 +510,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
               _ -> 3
             end),
          true <- source_rank <= config.minimum_rank do
-      token_length = name |> Atom.to_string() |> String.to_charlist() |> length()
+      token_length = SourceFile.identifier_length(name)
 
       %InlayHint{
         position: lsp_position(doc, line, column + token_length),
@@ -699,6 +705,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
              expand_aliases?
            ),
          false <- resolved_mod == Kernel.SpecialForms,
+         false <- unary_type_predicate?(resolved_mod, resolved_fun, effective_arity),
          names when is_list(names) <-
            parameter_names(ctx, resolved_mod, resolved_fun, effective_arity) do
       names = if piped?, do: Enum.drop(names, 1), else: names
@@ -707,6 +714,12 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
       _ -> nil
     end
   end
+
+  # A label such as `term:` adds no information to `is_list(value)`.
+  defp unary_type_predicate?(mod, fun, 1) when mod in [Kernel, :erlang],
+    do: :erl_internal.type_test(fun, 1) or fun in [:is_struct, :is_exception, :is_nil]
+
+  defp unary_type_predicate?(_mod, _fun, _arity), do: false
 
   # Structured params for the resolved MFA come from the facade (AST-level for
   # metadata modules, signature-string fallback for remote/stdlib, both already
@@ -754,7 +767,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
 
   defp parameter_hint(segment, name, doc, rs, re) do
     with {line, column} <- segment_start(segment),
-         true <- in_range?(grapheme_position(doc, {line, column}), rs, re),
+         true <- in_range?({line, column}, rs, re),
          true <- clean_identifier?(name),
          false <- single_identifier_equal?(segment, name) do
       [
@@ -886,69 +899,9 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   defp position?(_), do: false
 
   defp lsp_position(doc, elixir_line, elixir_column) do
-    {lsp_line, lsp_char} =
-      SourceFile.elixir_position_to_lsp(
-        doc.lines,
-        grapheme_position(doc, {elixir_line, elixir_column})
-      )
-
+    {lsp_line, lsp_char} = SourceFile.elixir_position_to_lsp(doc, {elixir_line, elixir_column})
     %Position{line: lsp_line, character: lsp_char}
   end
-
-  # The Elixir tokenizer (and so the AST and the metadata) counts a column per
-  # grapheme cluster in strings, sigils and quoted atoms, but per *codepoint*
-  # in identifiers. They differ for a name with combining marks, e.g. the
-  # Devanagari `थि` is one grapheme and two codepoints, and every column after
-  # it on that line is one further right than its grapheme column.
-  # `SourceFile` converts grapheme columns, so take the surplus back out.
-  #
-  # `fixes` maps a line to the `{end_column, surplus}` of each such name on it.
-  defp grapheme_position(%{fixes: fixes}, {line, column}) when map_size(fixes) > 0 do
-    surplus =
-      fixes
-      |> Map.get(line, [])
-      |> Enum.reduce(0, fn {end_column, surplus}, acc ->
-        if column >= end_column, do: acc + surplus, else: acc
-      end)
-
-    {line, column - surplus}
-  end
-
-  defp grapheme_position(_doc, position), do: position
-
-  @identifier_tokens ~w(identifier paren_identifier bracket_identifier do_identifier
-                        op_identifier kw_identifier atom)a
-
-  defp column_fixes(text, tokens) do
-    if tokens == [] or ascii_only?(text) do
-      %{}
-    else
-      Enum.reduce(tokens, %{}, fn
-        {type, {line, column, _}, name}, acc when type in @identifier_tokens and is_atom(name) ->
-          string = Atom.to_string(name)
-          codepoints = string |> String.to_charlist() |> length()
-          surplus = codepoints - String.length(string)
-
-          if surplus > 0 do
-            Map.update(
-              acc,
-              line,
-              [{column + codepoints, surplus}],
-              &[{column + codepoints, surplus} | &1]
-            )
-          else
-            acc
-          end
-
-        _token, acc ->
-          acc
-      end)
-    end
-  end
-
-  defp ascii_only?(<<byte, rest::binary>>) when byte < 128, do: ascii_only?(rest)
-  defp ascii_only?(<<>>), do: true
-  defp ascii_only?(_), do: false
 
   defp elixir_range(lines, %Range{start: start_pos, end: end_pos}) do
     {sl, sc} = SourceFile.lsp_position_to_elixir(lines, {start_pos.line, start_pos.character})

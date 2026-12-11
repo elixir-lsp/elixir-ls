@@ -38,7 +38,7 @@ defmodule ElixirLS.LanguageServer.Providers.DocumentSymbols do
       |> extract_modules()
       |> Enum.reject(&is_nil/1)
 
-    {:ok, build_symbols(symbols, uri, source_file.text, hierarchical)}
+    {:ok, build_symbols(symbols, uri, SourceFile.position_index(source_file.text), hierarchical)}
   end
 
   # Arity from a head's args, ignoring error-recovery placeholders toxic2 injects for incomplete
@@ -509,9 +509,7 @@ defmodule ElixirLS.LanguageServer.Providers.DocumentSymbols do
   # both the full symbol range and the name selection range. Every node `extract_*` extracts a
   # location from carries a range; a node that somehow lacks one degrades to a zero-width range at
   # its `line`/`column` anchor.
-  defp location_to_range(location, text) do
-    lines = SourceFile.lines(text)
-
+  defp location_to_range(location, lines) do
     {{start_line, start_column}, {end_line, end_column}} =
       case location[:range] do
         {{_, _}, {_, _}} = range -> range

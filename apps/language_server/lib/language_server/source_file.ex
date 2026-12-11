@@ -390,28 +390,124 @@ defmodule ElixirLS.LanguageServer.SourceFile do
     end
   end
 
-  def lsp_position_to_elixir(_urf8_text_or_lines, {lsp_line, _lsp_character}) when lsp_line < 0,
-    do: {1, 1}
+  @doc """
+  Builds a reusable index for conversions between tokenizer columns and LSP offsets.
+  Strings use grapheme columns, but unquoted identifiers count codepoints. Only
+  identifiers with combining sequences need corrections. Tokenize the document
+  as a whole so content inside heredocs and interpolations retains its context.
+  """
+  def position_index(text) when is_binary(text), do: position_index(lines(text))
 
-  def lsp_position_to_elixir(_urf8_text_or_lines, {lsp_line, lsp_character})
-      when lsp_character <= 0,
-      do: {max(lsp_line + 1, 1), 1}
+  def position_index(lines) when is_list(lines) do
+    fixes =
+      if Enum.any?(lines, &combining_sequence?/1) do
+        {tokens, _} = Toxic2.Lexer.tokenize(Enum.join(lines, "\n"))
+        Enum.reduce(tokens, %{}, &index_identifier/2)
+      else
+        %{}
+      end
 
-  def lsp_position_to_elixir(urf8_text, {lsp_line, lsp_character}) when is_binary(urf8_text) do
-    lsp_position_to_elixir(lines(urf8_text), {lsp_line, lsp_character})
+    %{lines: lines, fixes: fixes}
   end
 
-  def lsp_position_to_elixir([_ | _] = urf8_lines, {lsp_line, lsp_character})
-      when lsp_line >= 0 do
-    total_lines = length(urf8_lines)
+  # Combining marks and Hangul Jamo can extend an identifier's preceding grapheme.
+  defp combining_sequence?(line),
+    do: Regex.match?(~r/[\p{M}\x{1100}-\x{11FF}\x{A960}-\x{A97F}\x{D7B0}-\x{D7FF}]/u, line)
+
+  defp index_identifier({kind, line, col, line, last, name}, fixes)
+       when kind in [:identifier, :kw_identifier, :atom] and is_binary(name) do
+    start = if kind == :atom, do: col + 1, else: col
+    last = if kind == :kw_identifier, do: last - 1, else: last
+    extra = last - start - String.length(name)
+
+    if extra > 0 do
+      entries = Map.get(fixes, line, [])
+
+      previous =
+        case entries do
+          [{_, n} | _] -> n
+          [] -> 0
+        end
+
+      # A cursor may also sit between two graphemes within the same name.
+      {entries, _, _} =
+        Enum.reduce(String.graphemes(name), {entries, start, previous}, fn grapheme,
+                                                                           {entries, col, n} ->
+          width = identifier_length(grapheme)
+          next = col + width
+          n = n + width - 1
+          entries = if width > 1, do: [{next, n} | entries], else: entries
+          {entries, next, n}
+        end)
+
+      Map.put(fixes, line, entries)
+    else
+      fixes
+    end
+  end
+
+  defp index_identifier(_, fixes), do: fixes
+
+  # A single-position request only needs the index if its target line can
+  # contain a combining name. Repeated conversions should pass position_index/1.
+  defp index_for(%{fixes: _} = index, _line), do: index
+
+  defp index_for(text, line) when is_binary(text), do: index_for(lines(text), line)
+
+  defp index_for(lines, line) do
+    if combining_sequence?(Enum.at(lines, min(max(line - 1, 0), length(lines) - 1), "")) do
+      position_index(lines)
+    else
+      %{lines: lines, fixes: %{}}
+    end
+  end
+
+  def lsp_position_to_elixir(source, {line, _} = position) do
+    index = index_for(source, line + 1)
+    {row, col} = lsp_position_to_grapheme(index.lines, position)
+
+    extra =
+      Enum.find_value(Map.get(index.fixes, row, []), 0, fn {last, extra} ->
+        if last - extra <= col, do: extra
+      end)
+
+    {row, col + extra}
+  end
+
+  @doc "Convert a one-based tokenizer position to the grapheme offsets used by String.slice/3."
+  def grapheme_position(source, {line, col}) do
+    index = index_for(source, line)
+
+    extra =
+      Enum.find_value(Map.get(index.fixes, line, []), 0, fn {last, extra} ->
+        if last <= col, do: extra
+      end)
+
+    {line, col - extra}
+  end
+
+  @doc "Width of an unquoted name in tokenizer columns."
+  def identifier_length(name), do: name |> to_charlist() |> length()
+
+  defp lsp_position_to_grapheme(_utf8_text_or_lines, {lsp_line, _lsp_character})
+       when lsp_line < 0,
+       do: {1, 1}
+
+  defp lsp_position_to_grapheme(_utf8_text_or_lines, {lsp_line, lsp_character})
+       when lsp_character <= 0,
+       do: {max(lsp_line + 1, 1), 1}
+
+  defp lsp_position_to_grapheme([_ | _] = utf8_lines, {lsp_line, lsp_character})
+       when lsp_line >= 0 do
+    total_lines = length(utf8_lines)
 
     if lsp_line > total_lines - 1 do
       # sanitize to position after last char in last line
-      last_line = Enum.at(urf8_lines, total_lines - 1)
+      last_line = Enum.at(utf8_lines, total_lines - 1)
       elixir_last_character = String.length(last_line) + 1
       {total_lines, elixir_last_character}
     else
-      line = Enum.at(urf8_lines, lsp_line)
+      line = Enum.at(utf8_lines, lsp_line)
       utf8_character = lsp_character_to_elixir(line, lsp_character)
 
       {lsp_line + 1, utf8_character}
@@ -428,32 +524,24 @@ defmodule ElixirLS.LanguageServer.SourceFile do
     |> div(2)
   end
 
-  def elixir_position_to_lsp(_urf8_text_or_lines, {elixir_line, _elixir_character})
-      when elixir_line < 1,
-      do: {0, 0}
+  def elixir_position_to_lsp(_source, {line, _}) when line < 1, do: {0, 0}
+  def elixir_position_to_lsp(_source, {line, col}) when col <= 1, do: {line - 1, 0}
 
-  def elixir_position_to_lsp(_urf8_text_or_lines, {elixir_line, elixir_character})
-      when elixir_character <= 1,
-      do: {max(elixir_line - 1, 0), 0}
-
-  def elixir_position_to_lsp(urf8_text, {elixir_line, elixir_character})
-      when is_binary(urf8_text) do
-    elixir_position_to_lsp(lines(urf8_text), {elixir_line, elixir_character})
-  end
-
-  def elixir_position_to_lsp([_ | _] = urf8_lines, {elixir_line, elixir_character})
-      when elixir_line >= 1 do
-    total_lines = length(urf8_lines)
+  def elixir_position_to_lsp(source, {elixir_line, _} = position) do
+    index = index_for(source, elixir_line)
+    utf8_lines = index.lines
+    {_, elixir_character} = grapheme_position(index, position)
+    total_lines = length(utf8_lines)
 
     if elixir_line > total_lines do
       # sanitize to position after last char in last line
-      last_line = Enum.at(urf8_lines, total_lines - 1)
+      last_line = Enum.at(utf8_lines, total_lines - 1)
       elixir_last_character = String.length(last_line) + 1
 
       utf16_character = elixir_character_to_lsp(last_line, elixir_last_character)
       {total_lines - 1, utf16_character}
     else
-      line = Enum.at(urf8_lines, max(elixir_line - 1, 0))
+      line = Enum.at(utf8_lines, max(elixir_line - 1, 0))
       utf16_character = elixir_character_to_lsp(line, elixir_character)
 
       {elixir_line - 1, utf16_character}

@@ -13,6 +13,8 @@ defmodule ElixirLS.LanguageServer.Providers.SignatureHelp do
         line,
         character
       ) do
+    {_, character} = SourceFile.grapheme_position(source_file.text, {line, character})
+
     response =
       case Signature.signature(source_file.text, line, character, metadata: metadata) do
         %{active_param: active_param, signatures: signatures} ->

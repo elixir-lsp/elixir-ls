@@ -98,6 +98,34 @@ defmodule ElixirLS.LanguageServer.Providers.CompletionTest do
     assert item.text_edit.range.start.line == lsp_line
   end
 
+  test "keyword completion edit uses UTF-16 after Unicode identifiers and strings" do
+    text = """
+    defmodule MyModule do
+      alias ElixirSenseExample.ModuleWithTypespecs.Local
+      def fun do
+        थि = "👩‍💻"; Local.func_with_options(remote_with_params_o:)
+      end
+    end
+    """
+
+    prefix = ~s|    थि = "👩‍💻"; Local.func_with_options(|
+    start = SourceFile.line_length_utf16(prefix)
+    stop = start + String.length("remote_with_params_o:")
+    {line, char} = SourceFile.lsp_position_to_elixir(text, {3, stop})
+    parser_context = ParserContextBuilder.from_string(text, {line, char})
+    {:ok, %{items: items}} = Completion.completion(parser_context, line, char, @supports)
+
+    assert Enum.any?(items, fn item ->
+             match?(
+               %{
+                 new_text: "remote_with_params_o: ",
+                 range: %{start: %{character: ^start}, end: %{character: ^stop}}
+               },
+               item.text_edit
+             )
+           end)
+  end
+
   test "block keywords are not offered as an operand of a binary operator" do
     # `x = re` is an expression position (right side of `=`); block-closing
     # keywords like `rescue` must not be suggested there even though the hint

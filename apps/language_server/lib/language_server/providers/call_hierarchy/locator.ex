@@ -4,6 +4,7 @@ defmodule ElixirLS.LanguageServer.Providers.CallHierarchy.Locator do
   Based on the References.Locator but adapted for call hierarchy needs.
   """
 
+  alias ElixirLS.LanguageServer.SourceFile
   alias ElixirSense.Core.Binding
   alias ElixirSense.Core.Introspection
   alias ElixirSense.Core.Metadata
@@ -192,11 +193,11 @@ defmodule ElixirLS.LanguageServer.Providers.CallHierarchy.Locator do
       uri: nil,
       range: %{
         start: %{line: line || 1, column: column || 1},
-        end: %{line: line || 1, column: (column || 1) + String.length(to_string(function))}
+        end: %{line: line || 1, column: (column || 1) + SourceFile.identifier_length(function)}
       },
       selection_range: %{
         start: %{line: line || 1, column: column || 1},
-        end: %{line: line || 1, column: (column || 1) + String.length(to_string(function))}
+        end: %{line: line || 1, column: (column || 1) + SourceFile.identifier_length(function)}
       }
     }
   end
@@ -214,11 +215,11 @@ defmodule ElixirLS.LanguageServer.Providers.CallHierarchy.Locator do
       uri: nil,
       range: %{
         start: %{line: line, column: column},
-        end: %{line: line, column: column + String.length(to_string(function))}
+        end: %{line: line, column: column + SourceFile.identifier_length(function)}
       },
       selection_range: %{
         start: %{line: line, column: column},
-        end: %{line: line, column: column + String.length(to_string(function))}
+        end: %{line: line, column: column + SourceFile.identifier_length(function)}
       }
     }
   end
@@ -254,7 +255,7 @@ defmodule ElixirLS.LanguageServer.Providers.CallHierarchy.Locator do
       {{mod, fun, arity}, %{positions: positions}} when mod == module ->
         if Enum.any?(positions, fn {pos_line, pos_col} ->
              # Check if cursor is on or near the function definition
-             pos_line == line and abs(pos_col - column) <= String.length(to_string(fun))
+             pos_line == line and abs(pos_col - column) <= SourceFile.identifier_length(fun)
            end) do
           # Found a function definition at this position
           {pos_line, pos_col} = List.first(positions)
@@ -444,11 +445,11 @@ defmodule ElixirLS.LanguageServer.Providers.CallHierarchy.Locator do
           uri: nil,
           range: %{
             start: %{line: start_line, column: start_col},
-            end: %{line: start_line, column: start_col + String.length(to_string(function))}
+            end: %{line: start_line, column: start_col + SourceFile.identifier_length(function)}
           },
           selection_range: %{
             start: %{line: start_line, column: start_col},
-            end: %{line: start_line, column: start_col + String.length(to_string(function))}
+            end: %{line: start_line, column: start_col + SourceFile.identifier_length(function)}
           },
           tags: [],
           detail: nil
@@ -461,7 +462,7 @@ defmodule ElixirLS.LanguageServer.Providers.CallHierarchy.Locator do
 
   defp build_range_from_call(call) do
     {line, column} = call.position
-    func_length = String.length(to_string(call.func))
+    func_length = SourceFile.identifier_length(call.func)
 
     # Handle nil column
     column = column || 1
@@ -476,7 +477,7 @@ defmodule ElixirLS.LanguageServer.Providers.CallHierarchy.Locator do
     line = trace_call.line || 1
     column = trace_call.column || 1
     func = elem(trace_call.callee, 1)
-    func_length = String.length(to_string(func))
+    func_length = SourceFile.identifier_length(func)
 
     %{
       start: %{line: line, column: column},
