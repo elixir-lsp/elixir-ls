@@ -1631,6 +1631,7 @@ defmodule ElixirLS.LanguageServer.Providers.CompletionTest do
       assert labels == [
                ~s(@moduledoc """"""),
                "@moduledoc",
+               "@moduletag",
                "@moduledoc false"
              ]
 

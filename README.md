@@ -117,25 +117,22 @@ ElixirLS supports the last five released versions of Elixir (per the [Elixir com
 
 Supported combinations of Elixir × OTP:
 
-| Elixir / OTP |  26  |  27  |  28  |  29  |
-| :----------: | :--: | :--: | :--: | :--: |
-|     1.16     |  ✓   |      |      |      |
-|     1.17     |  ✓   |  ✓   |      |      |
-|     1.18     |  ✓   |  ✓   |      |      |
-|     1.19     |  ✓   |  ✓   |  ✓   |      |
-|     1.20     |      |  ✓   |  ✓   |  ✓   |
+| Elixir / OTP |  27  |  28  |  29  |
+| :----------: | :--: | :--: | :--: |
+|     1.17     |  ✓   |      |      |
+|     1.18     |  ✓   |      |      |
+|     1.19     |  ✓   |  ✓   |      |
+|     1.20     |  ✓   |  ✓   |  ✓   |
+|     1.21     |  ✓   |  ✓   |  ✓   |
 
-Notes:
-
-- OTP 26.0.0 – 26.0.1 are not supported on any Elixir version (see [#886](https://github.com/elixir-lsp/elixir-ls/issues/886)).
-- OTP 26.0.2 – 26.1.2 work on \*nix only (see [#927](https://github.com/elixir-lsp/elixir-ls/issues/927), [#1023](https://github.com/elixir-lsp/elixir-ls/issues/1023)). Use OTP 26.2.0 or later on Windows.
+- Elixir 1.21 support is currently tested against 1.21.0-rc.0.
 - Elixir 1.18.4 nominally lists OTP 28 as supported but the Elixir team retracted that combination; treat OTP 28 with Elixir 1.18 as unsupported and prefer Elixir 1.19+ if you need OTP 28.
 
 ### Previously supported
 
-Older Elixir versions are no longer compatible with the current ElixirLS release. Pin to the last working tag if you cannot upgrade:
+For an older Elixir version, use the last ElixirLS release series that supported it.
 
-| Elixir Versions | Last working ElixirLS |
+| Elixir Versions | Last supported ElixirLS |
 | :-------------: | :-------------------: |
 |     ≤ 1.5       |        v0.1.0         |
 |      1.6        |        v0.2.24        |
@@ -147,6 +144,7 @@ Older Elixir versions are no longer compatible with the current ElixirLS release
 |      1.13       |        v0.26.4        |
 |      1.14       |        v0.29.3        |
 |      1.15       |        v0.30.x        |
+|      1.16       |        v0.31.x        |
 
 ### Version management
 

@@ -504,6 +504,71 @@ defmodule ElixirLS.LanguageServer.ServerTest do
     end
   end
 
+  describe "semantic tokens" do
+    test "advertises full and range support and serves requests", %{server: server} do
+      in_fixture(__DIR__, "clean", fn ->
+        Server.receive_packet(server, initialize_req(1, root_uri(), %{}))
+
+        assert_receive %{
+                         "id" => 1,
+                         "result" => %{
+                           "capabilities" => %{
+                             "semanticTokensProvider" => %{"full" => true, "range" => true}
+                           }
+                         }
+                       },
+                       1000
+
+        uri = SourceFile.Path.to_uri("semantic.ex")
+        Server.receive_packet(server, did_open(uri, "elixir", 1, "defmodule Foo do\nend\n"))
+
+        Server.receive_packet(
+          server,
+          request(2, "textDocument/semanticTokens/full", %{"textDocument" => %{"uri" => uri}})
+        )
+
+        assert_receive %{"id" => 2, "result" => %{"data" => [_ | _]}}, 1000
+
+        Server.receive_packet(
+          server,
+          request(3, "textDocument/semanticTokens/range", %{
+            "textDocument" => %{"uri" => uri},
+            "range" => %{
+              "start" => %{"line" => 0, "character" => 0},
+              "end" => %{"line" => 1, "character" => 0}
+            }
+          })
+        )
+
+        assert_receive %{"id" => 3, "result" => %{"data" => [_ | _]}}, 1000
+        wait_until_compiled(server)
+      end)
+    end
+
+    test "does not advertise tokens to a client that replaces syntax highlighting", %{
+      server: server
+    } do
+      in_fixture(__DIR__, "clean", fn ->
+        caps = %{
+          "textDocument" => %{
+            "semanticTokens" => %{
+              "requests" => %{"full" => true},
+              "tokenTypes" => [],
+              "tokenModifiers" => [],
+              "formats" => ["relative"],
+              "augmentsSyntaxTokens" => false
+            }
+          }
+        }
+
+        Server.receive_packet(server, initialize_req(1, root_uri(), caps))
+        assert_receive %{"id" => 1, "result" => %{"capabilities" => capabilities}}, 1000
+        assert capabilities["semanticTokensProvider"] == nil
+        wait_until_compiled(server)
+      end)
+    end
+  end
+
   describe "text synchronization" do
     test "textDocument/didOpen no parse errors", %{server: server} do
       in_fixture(__DIR__, "clean", fn ->

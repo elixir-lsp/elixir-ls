@@ -3962,13 +3962,13 @@ defmodule ElixirLS.DebugAdapter.ServerTest do
 
         Server.receive_packet(
           server,
-          gen_watch_expression_packet(1, "Process.exit(self(), :normal)")
+          gen_watch_expression_packet(1, "Process.exit(self(), :kill); Process.sleep(:infinity)")
         )
 
         assert_receive(
           event(_, "progressStart", %{
             "cancellable" => true,
-            "message" => "Process.exit(self(), :normal)",
+            "message" => "Process.exit(self(), :kill); Process.sleep(:infinity)",
             "progressId" => "1",
             "requestId" => 1,
             "title" => "Evaluating expression"
@@ -3984,7 +3984,7 @@ defmodule ElixirLS.DebugAdapter.ServerTest do
             1,
             "evaluate",
             "internalServerError",
-            "Request handler exited with reason normal",
+            "Request handler exited with reason killed",
             %{},
             _,
             _
@@ -4006,13 +4006,13 @@ defmodule ElixirLS.DebugAdapter.ServerTest do
 
         Server.receive_packet(
           server,
-          gen_watch_expression_packet(1, "Process.exit(self(), :normal)")
+          gen_watch_expression_packet(1, "Process.exit(self(), :kill); Process.sleep(:infinity)")
         )
 
         refute_receive(
           event(_, "progressStart", %{
             "cancellable" => true,
-            "message" => "Process.exit(self(), :normal)",
+            "message" => "Process.exit(self(), :kill); Process.sleep(:infinity)",
             "progressId" => "1",
             "requestId" => 1,
             "title" => "Evaluating expression"
@@ -4028,7 +4028,7 @@ defmodule ElixirLS.DebugAdapter.ServerTest do
             1,
             "evaluate",
             "internalServerError",
-            "Request handler exited with reason normal",
+            "Request handler exited with reason killed",
             %{},
             _,
             _
