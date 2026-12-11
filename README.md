@@ -23,6 +23,7 @@ This repo is a community-maintained fork. The original repository [JakeBecker/el
 - Quick symbol lookup in file (Thanks to @mattbaker)
 - Quick symbol lookup in workspace and stdlib (both Elixir and erlang) (@lukaszsamson)
 - Semantic token highlighting as an overlay on top of the editor's syntax highlighting. It is skipped for clients that declare `augmentsSyntaxTokens: false`; in other clients it can be turned off in the editor's semantic highlighting settings
+- Inlay hints (experimental): inferred variable types and call parameter names. Both are on by default, set `elixirLS.inlayHints.variableTypes.enabled` or `elixirLS.inlayHints.parameterNames.enabled` to `false` to turn one off
 
 ![Screenshot](images/screenshot.png?raw=true)
 

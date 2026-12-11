@@ -2423,8 +2423,25 @@ defmodule ElixirLS.LanguageServer.Server do
     :ok
   end
 
+  # Hints already on screen were computed with the previous settings. The
+  # client only asks again when the document changes, unless told to refresh.
+  defp maybe_refresh_inlay_hints(prev_settings, settings)
+       when is_map(prev_settings) and is_map(settings) do
+    if Map.get(prev_settings, "inlayHints") != Map.get(settings, "inlayHints") and
+         ElixirLS.LanguageServer.ClientCapabilities.inlay_hint_refresh_support?() do
+      # the request waits for the client's response, do not hold the server up
+      spawn(fn -> JsonRpc.inlay_hint_refresh_request() end)
+    end
+
+    :ok
+  end
+
+  defp maybe_refresh_inlay_hints(_prev_settings, _settings), do: :ok
+
   defp set_settings(state = %__MODULE__{settings: prev_settings}, settings)
        when settings != prev_settings do
+    maybe_refresh_inlay_hints(prev_settings, settings)
+
     enable_dialyzer =
       ElixirLS.LanguageServer.Dialyzer.Utils.check_support() == :ok and
         Map.get(settings, "autoBuild", true) == true and

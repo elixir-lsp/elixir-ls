@@ -1139,4 +1139,176 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       assert String.contains?(captured, "bestEffort")
     end
   end
+
+  # The text the hint is inserted in front of: the rest of its line, counted
+  # in UTF-16 code units as the client does.
+  defp text_after(source, hint) do
+    line = source |> String.split("\n") |> Enum.at(hint.position.line)
+    utf16 = :unicode.characters_to_binary(line, :utf8, {:utf16, :big})
+    offset = hint.position.character * 2
+    rest = binary_part(utf16, offset, byte_size(utf16) - offset)
+    :unicode.characters_to_binary(rest, {:utf16, :big}, :utf8)
+  end
+
+  defp anchors(source, hints), do: Enum.map(hints, &{&1.label, text_after(source, &1)})
+
+  describe "positions on lines with non-ASCII text" do
+    # `थि` is one grapheme and two codepoints. The tokenizer counts the two
+    # codepoints, a string or a comment counts graphemes.
+    test "identifier with combining marks before the arguments" do
+      source = """
+      defmodule Sample do
+        def combine(left, right), do: left + right
+
+        def run(input) do
+          थि = String.length(input); combine(थि, 2)
+        end
+      end
+      """
+
+      params = source |> hints() |> Enum.filter(&(&1.kind == InlayHintKind.parameter()))
+
+      assert anchors(source, params) == [
+               {"string:", "input); combine(थि, 2)"},
+               {"left:", "थि, 2)"},
+               {"right:", "2)"}
+             ]
+    end
+
+    test "identifier and string with combining marks on one line" do
+      source = """
+      defmodule Sample do
+        def combine(left, right), do: left + right
+
+        def run(input) do
+          थि = "थि" <> input; n = String.length(थि); combine(n, :"थि"); combine(थि: 1, थि: n)
+        end
+      end
+      """
+
+      all = hints(source)
+      params = Enum.filter(all, &(&1.kind == InlayHintKind.parameter()))
+      types = Enum.filter(all, &(&1.kind == InlayHintKind.type()))
+
+      assert anchors(source, params) == [
+               {"string:", "थि); combine(n, :\"थि\"); combine(थि: 1, थि: n)"},
+               {"left:", "n, :\"थि\"); combine(थि: 1, थि: n)"},
+               {"right:", ":\"थि\"); combine(थि: 1, थि: n)"}
+             ]
+
+      assert {": binary()",
+              " = \"थि\" <> input; n = String.length(थि); combine(n, :\"थि\"); combine(थि: 1, थि: n)"} in anchors(
+               source,
+               types
+             )
+    end
+
+    test "type hint lands right after a name with combining marks" do
+      source = """
+      defmodule Sample do
+        def run(input) do
+          थि = byte_size(input)
+          थि
+        end
+      end
+      """
+
+      types = source |> hints() |> Enum.filter(&(&1.kind == InlayHintKind.type()))
+      assert {": integer()", " = byte_size(input)"} in anchors(source, types)
+    end
+
+    test "emoji and decomposed accents in a string" do
+      source =
+        "defmodule Sample do\n  def run(l) do\n" <>
+          "    s = \"👩‍💻e\u0301\"; n = length(l); m = Enum.count(l)\n    {s, n, m}\n  end\nend\n"
+
+      all = hints(source)
+
+      assert {"enumerable:", "l)"} in anchors(source, all)
+      assert {": integer()", " = length(l); m = Enum.count(l)"} in anchors(source, all)
+    end
+  end
+
+  describe "request limits" do
+    @many_bindings Enum.map_join(1..400, "\n", &"v#{&1} = String.length(arg) + #{&1}")
+
+    test "an exhausted time budget returns the hints computed so far" do
+      source = wrap(@many_bindings)
+      parser_context = ParserContextBuilder.from_string(source)
+      range = SourceFile.full_range(parser_context.source_file)
+
+      {:ok, all} = InlayHints.inlay_hints(parser_context, range, settings: %{})
+      {:ok, none} = InlayHints.inlay_hints(parser_context, range, settings: %{}, budget_ms: -1)
+
+      assert length(type_labels(all)) >= 400
+      # parameter names do not depend on the budget
+      assert type_labels(none) == []
+      assert param_labels(none) == param_labels(all)
+    end
+
+    test "a request that does not finish is abandoned without hints" do
+      source = wrap(@many_bindings)
+      parser_context = ParserContextBuilder.from_string(source)
+      range = SourceFile.full_range(parser_context.source_file)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          assert {:ok, []} =
+                   InlayHints.inlay_hints(parser_context, range, settings: %{}, hard_limit_ms: 0)
+        end)
+
+      assert log =~ "exceeded 0ms"
+      # the caller keeps its own exit handling
+      refute Process.info(self(), :trap_exit) == {:trap_exit, true}
+    end
+
+    test "a spec with a recursive `when` constraint does not hang the request" do
+      source = """
+      defmodule Sample do
+        def run(code) do
+          case Code.Fragment.cursor_context(code) do
+            {:dot, path, hint} -> {path, hint}
+            {:alias, name} -> name
+            _ -> nil
+          end
+        end
+      end
+      """
+
+      parser_context = ParserContextBuilder.from_string(source)
+      range = SourceFile.full_range(parser_context.source_file)
+
+      {micros, {:ok, hints}} =
+        :timer.tc(fn -> InlayHints.inlay_hints(parser_context, range, settings: %{}) end)
+
+      assert micros < 5_000_000
+      assert "code:" in param_labels(hints) or param_labels(hints) != []
+    end
+  end
+
+  describe "clause patterns" do
+    test "tuple patterns never show the stand-in for the matched value" do
+      source = """
+      defmodule Sample do
+        def run(x, key, list) do
+          case x do
+            {a, b} -> {a, b}
+          end
+
+          case :lists.keyfind(key, 1, list) do
+            {tag, value} -> {tag, value}
+            false -> :error
+          end
+
+          with {c, d} <- x do
+            {c, d}
+          end
+        end
+      end
+      """
+
+      labels = type_labels(hints(source))
+      refute Enum.any?(labels, &(&1 =~ ~r/variable_match|__\w+__/)), inspect(labels)
+    end
+  end
 end

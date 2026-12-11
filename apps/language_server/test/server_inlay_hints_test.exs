@@ -308,4 +308,62 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
       end)
     end
   end
+
+  describe "workspace/inlayHint/refresh on settings change" do
+    defp configure(server, client_capabilities) do
+      Server.receive_packet(server, initialize_req(1, root_uri(), client_capabilities))
+      assert_receive(%{"id" => 1, "result" => %{"capabilities" => %{}}}, 1000)
+      Server.receive_packet(server, notification("initialized", %{}))
+
+      base = %{"autoBuild" => false, "dialyzerEnabled" => false}
+      Server.receive_packet(server, did_change_configuration(%{"elixirLS" => base}))
+      :sys.get_state(server)
+      base
+    end
+
+    defp disable_parameter_names(server, base) do
+      config = Map.put(base, "inlayHints", %{"parameterNames" => %{"enabled" => false}})
+      Server.receive_packet(server, did_change_configuration(%{"elixirLS" => config}))
+      :sys.get_state(server)
+    end
+
+    test "is requested when the client supports it", %{server: server} do
+      in_fixture(__DIR__, "clean", fn ->
+        base =
+          configure(server, %{
+            "workspace" => %{
+              "configuration" => false,
+              "inlayHint" => %{"refreshSupport" => true}
+            }
+          })
+
+        refute_receive(%{"method" => "workspace/inlayHint/refresh"}, 200)
+
+        disable_parameter_names(server, base)
+        assert_receive(%{"method" => "workspace/inlayHint/refresh", "id" => _}, 1000)
+
+        # an unrelated change does not refresh
+        Server.receive_packet(
+          server,
+          did_change_configuration(%{
+            "elixirLS" =>
+              base
+              |> Map.put("inlayHints", %{"parameterNames" => %{"enabled" => false}})
+              |> Map.put("signatureAfterComplete", false)
+          })
+        )
+
+        :sys.get_state(server)
+        refute_receive(%{"method" => "workspace/inlayHint/refresh"}, 200)
+      end)
+    end
+
+    test "is not requested when the client does not support it", %{server: server} do
+      in_fixture(__DIR__, "clean", fn ->
+        base = configure(server, %{"workspace" => %{"configuration" => false}})
+        disable_parameter_names(server, base)
+        refute_receive(%{"method" => "workspace/inlayHint/refresh"}, 300)
+      end)
+    end
+  end
 end

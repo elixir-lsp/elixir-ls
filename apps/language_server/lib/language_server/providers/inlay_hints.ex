@@ -54,6 +54,14 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   @max_line_column 1_000_000
   @max_hints 1000
   @default_max_label_length 60
+  # Time a request may spend on type hints before it returns what it has.
+  @budget_ms 2_000
+  # Time after which the request is abandoned (a single inference that does
+  # not return cannot be interrupted any other way).
+  @hard_limit_ms 10_000
+  # 2 GB on a 64 bit VM. The metadata of a very large file alone takes over
+  # 100 MB once copied to the worker, a runaway expansion passes this in seconds.
+  @max_heap_words 256 * 1024 * 1024
 
   # Macros whose first argument is a definition head, not a call.
   @def_forms ~w(def defp defmacro defmacrop defguard defguardp defdelegate)a
@@ -73,7 +81,60 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   def inlay_hints(%Parser.Context{} = context, %Range{} = range, opts) do
     maybe_log_backend_status()
     config = config(Keyword.get(opts, :settings) || %{})
+    budget = Keyword.get(opts, :budget_ms, @budget_ms)
+    hard_limit = Keyword.get(opts, :hard_limit_ms, @hard_limit_ms)
+
+    # Type inference runs on arbitrary user code and specs, so the work is done
+    # in a process of its own with a time and a memory limit: a request must
+    # never take the server down, the worst it may do is return fewer hints.
+    parent = self()
+    ref = make_ref()
+
+    {pid, monitor} =
+      spawn_monitor(fn ->
+        Process.flag(:max_heap_size, %{size: @max_heap_words, kill: true, error_logger: false})
+        deadline = System.monotonic_time(:millisecond) + budget
+        send(parent, {ref, compute_hints(context, range, config, deadline)})
+      end)
+
+    # Cancelling the request exits this process. The worker is not linked to
+    # it (its being killed must not take the request down), so a watchdog
+    # stops the worker when this process goes away first.
+    spawn(fn ->
+      parent_monitor = Process.monitor(parent)
+      worker_monitor = Process.monitor(pid)
+
+      receive do
+        {:DOWN, ^parent_monitor, :process, _, _} -> Process.exit(pid, :kill)
+        {:DOWN, ^worker_monitor, :process, _, _} -> :ok
+      end
+    end)
+
+    receive do
+      {^ref, hints} ->
+        Process.demonitor(monitor, [:flush])
+        {:ok, hints}
+
+      {:DOWN, ^monitor, :process, ^pid, reason} ->
+        Logger.warning("[ElixirLS.InlayHints] request failed: #{inspect(reason, limit: 20)}")
+        {:ok, []}
+    after
+      hard_limit ->
+        Process.demonitor(monitor, [:flush])
+        Process.exit(pid, :kill)
+
+        Logger.warning(
+          "[ElixirLS.InlayHints] request exceeded #{hard_limit}ms, no hints returned"
+        )
+
+        {:ok, []}
+    end
+  end
+
+  defp compute_hints(context, range, config, deadline) do
     lines = SourceFile.lines(context.source_file)
+    tokens = tokenize(context.source_file.text)
+    doc = %{lines: lines, fixes: column_fixes(context.source_file.text, tokens)}
     # Clamp the requested range to the first @max_range_lines so whole-document
     # clients (Neovim/helix/emacs) on large files still get hints for the
     # clamped window instead of nothing.
@@ -84,22 +145,31 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
     # both hint paths.
     ctx = TypeHints.request_context(context.metadata)
 
-    var_hints =
-      if config.variable_types.enabled,
-        do: variable_hints(ctx, context, lines, range_start, range_end, config.variable_types),
-        else: []
-
+    # Parameter names are cheap and go first, type hints then use what is left
+    # of the budget.
     param_hints =
       if config.parameter_names.enabled,
-        do: parameter_hints(ctx, context, lines, range_start, range_end),
+        do: parameter_hints(ctx, context, tokens, doc, range_start, range_end),
         else: []
 
-    hints =
-      (var_hints ++ param_hints)
-      |> Enum.sort_by(&{&1.position.line, &1.position.character})
-      |> Enum.take(@max_hints)
+    var_hints =
+      if config.variable_types.enabled do
+        variable_hints(
+          ctx,
+          context,
+          doc,
+          range_start,
+          range_end,
+          config.variable_types,
+          deadline
+        )
+      else
+        []
+      end
 
-    {:ok, hints}
+    (var_hints ++ param_hints)
+    |> Enum.sort_by(&{&1.position.line, &1.position.character})
+    |> Enum.take(@max_hints)
   end
 
   # --- settings: elixirLS.inlayHints.{variableTypes,parameterNames}.* ---
@@ -213,10 +283,11 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   defp variable_hints(
          ctx,
          %Parser.Context{ast: ast, metadata: metadata},
-         lines,
+         doc,
          range_start,
          range_end,
-         config
+         config,
+         deadline
        ) do
     # Bindings whose RHS is a literal value or literal data constructor
     # (`x = 1`, `s = "foo"`, `t = {:ok, 1}`, `m = %{…}`, `l = […]`, `%S{…}`):
@@ -226,11 +297,23 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
     metadata
     |> variables()
     |> Enum.flat_map(&occurrences(&1, config))
-    |> Enum.filter(fn {pos, _var} -> in_range?(pos, range_start, range_end) end)
+    |> Enum.filter(fn {pos, _var} ->
+      in_range?(grapheme_position(doc, pos), range_start, range_end)
+    end)
     |> Enum.reject(fn {pos, _var} -> MapSet.member?(obvious, pos) end)
     |> Enum.uniq_by(fn {pos, _var} -> pos end)
-    |> Enum.map(fn {pos, occurrence} -> variable_hint(ctx, pos, occurrence, lines, config) end)
-    |> Enum.reject(&is_nil/1)
+    # top of the range first, so that running out of budget drops the bottom
+    |> Enum.sort_by(fn {pos, _var} -> pos end)
+    |> Enum.reduce_while([], fn {pos, occurrence}, acc ->
+      if System.monotonic_time(:millisecond) > deadline do
+        {:halt, acc}
+      else
+        case variable_hint(ctx, pos, occurrence, doc, config) do
+          nil -> {:cont, acc}
+          hint -> {:cont, [hint | acc]}
+        end
+      end
+    end)
   end
 
   defp variables(%Metadata{vars_info_per_scope_id: vars}) do
@@ -381,7 +464,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
          ctx,
          {line, column} = pos,
          {:binding, %VarInfo{name: name} = var},
-         lines,
+         doc,
          config
        ) do
     with {:ok, %{label: label, full: full, source: source}} <-
@@ -397,13 +480,12 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
               _ -> 3
             end),
          true <- source_rank <= config.minimum_rank do
-      # The tokenizer column is a codepoint offset, so advance by the
-      # identifier's codepoint count (not graphemes) before the UTF-16
-      # conversion in lsp_position/3.
+      # The tokenizer advances the column by codepoints over an identifier,
+      # so the end of the name is its codepoint count away (see column_fixes/2).
       token_length = name |> Atom.to_string() |> String.to_charlist() |> length()
 
       %InlayHint{
-        position: lsp_position(lines, line, column + token_length),
+        position: lsp_position(doc, line, column + token_length),
         label: ": " <> label,
         # When elided, surface the untruncated type as the hover tooltip.
         tooltip: if(full != label, do: full),
@@ -419,7 +501,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   # Read occurrence: use type_hint_at to get the flow-sensitive (narrowed) type
   # at the read position. Obvious-value suppression does not apply to reads
   # (no RHS to inspect). minimumTrust filtering applies identically.
-  defp variable_hint(ctx, {line, column} = pos, {:read, name}, lines, config) do
+  defp variable_hint(ctx, {line, column} = pos, {:read, name}, doc, config) do
     with {:ok, %{label: label, full: full, source: source}} <-
            TypeHints.type_hint_at(ctx, pos, name, max_length: config.max_label_length),
          source_rank =
@@ -432,7 +514,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
       token_length = name |> Atom.to_string() |> String.to_charlist() |> length()
 
       %InlayHint{
-        position: lsp_position(lines, line, column + token_length),
+        position: lsp_position(doc, line, column + token_length),
         label: ": " <> label,
         tooltip: if(full != label, do: full),
         kind: InlayHintKind.type(),
@@ -448,17 +530,16 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   # Call parameter-name hints
   # ===========================================================================
 
-  defp parameter_hints(_ctx, %Parser.Context{ast: nil}, _lines, _rs, _re), do: []
+  defp parameter_hints(_ctx, %Parser.Context{ast: nil}, _tokens, _doc, _rs, _re), do: []
 
   defp parameter_hints(
          ctx,
-         %Parser.Context{ast: ast, metadata: metadata, source_file: source_file},
-         lines,
+         %Parser.Context{ast: ast, metadata: metadata},
+         tokens,
+         doc,
          rs,
          re
        ) do
-    tokens = tokenize(source_file.text)
-
     if tokens == [] do
       []
     else
@@ -474,7 +555,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
       |> Enum.filter(&relevant_call?(&1, rs, re))
       |> Enum.map(&safe_resolve(ctx, &1, metadata, piped))
       |> Enum.reject(&is_nil/1)
-      |> Enum.flat_map(&call_hints(&1, index, lines, rs, re))
+      |> Enum.flat_map(&call_hints(&1, index, doc, rs, re))
     end
   end
 
@@ -666,26 +747,26 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
 
   # Build per-argument hints by locating the call's argument tokens (between the
   # matching `(` and the `closing` `)`) and splitting them on top-level commas.
-  defp call_hints({closing, names}, index, lines, rs, re) do
+  defp call_hints({closing, names}, index, doc, rs, re) do
     case argument_segments(index, closing) do
       {:ok, segments} ->
         segments
         |> Enum.zip(names)
-        |> Enum.flat_map(fn {segment, name} -> parameter_hint(segment, name, lines, rs, re) end)
+        |> Enum.flat_map(fn {segment, name} -> parameter_hint(segment, name, doc, rs, re) end)
 
       :error ->
         []
     end
   end
 
-  defp parameter_hint(segment, name, lines, rs, re) do
+  defp parameter_hint(segment, name, doc, rs, re) do
     with {line, column} <- segment_start(segment),
-         true <- in_range?({line, column}, rs, re),
+         true <- in_range?(grapheme_position(doc, {line, column}), rs, re),
          true <- clean_identifier?(name),
          false <- single_identifier_equal?(segment, name) do
       [
         %InlayHint{
-          position: lsp_position(lines, line, column),
+          position: lsp_position(doc, line, column),
           label: name <> ":",
           kind: InlayHintKind.parameter(),
           padding_left: false,
@@ -811,10 +892,70 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   defp position?({line, column}) when is_integer(line) and is_integer(column), do: true
   defp position?(_), do: false
 
-  defp lsp_position(lines, elixir_line, elixir_column) do
-    {lsp_line, lsp_char} = SourceFile.elixir_position_to_lsp(lines, {elixir_line, elixir_column})
+  defp lsp_position(doc, elixir_line, elixir_column) do
+    {lsp_line, lsp_char} =
+      SourceFile.elixir_position_to_lsp(
+        doc.lines,
+        grapheme_position(doc, {elixir_line, elixir_column})
+      )
+
     %Position{line: lsp_line, character: lsp_char}
   end
+
+  # The Elixir tokenizer (and so the AST and the metadata) counts a column per
+  # grapheme cluster in strings, sigils and quoted atoms, but per *codepoint*
+  # in identifiers. They differ for a name with combining marks, e.g. the
+  # Devanagari `थि` is one grapheme and two codepoints, and every column after
+  # it on that line is one further right than its grapheme column.
+  # `SourceFile` converts grapheme columns, so take the surplus back out.
+  #
+  # `fixes` maps a line to the `{end_column, surplus}` of each such name on it.
+  defp grapheme_position(%{fixes: fixes}, {line, column}) when map_size(fixes) > 0 do
+    surplus =
+      fixes
+      |> Map.get(line, [])
+      |> Enum.reduce(0, fn {end_column, surplus}, acc ->
+        if column >= end_column, do: acc + surplus, else: acc
+      end)
+
+    {line, column - surplus}
+  end
+
+  defp grapheme_position(_doc, position), do: position
+
+  @identifier_tokens ~w(identifier paren_identifier bracket_identifier do_identifier
+                        op_identifier kw_identifier atom)a
+
+  defp column_fixes(text, tokens) do
+    if tokens == [] or ascii_only?(text) do
+      %{}
+    else
+      Enum.reduce(tokens, %{}, fn
+        {type, {line, column, _}, name}, acc when type in @identifier_tokens and is_atom(name) ->
+          string = Atom.to_string(name)
+          codepoints = string |> String.to_charlist() |> length()
+          surplus = codepoints - String.length(string)
+
+          if surplus > 0 do
+            Map.update(
+              acc,
+              line,
+              [{column + codepoints, surplus}],
+              &[{column + codepoints, surplus} | &1]
+            )
+          else
+            acc
+          end
+
+        _token, acc ->
+          acc
+      end)
+    end
+  end
+
+  defp ascii_only?(<<byte, rest::binary>>) when byte < 128, do: ascii_only?(rest)
+  defp ascii_only?(<<>>), do: true
+  defp ascii_only?(_), do: false
 
   defp elixir_range(lines, %Range{start: start_pos, end: end_pos}) do
     {sl, sc} = SourceFile.lsp_position_to_elixir(lines, {start_pos.line, start_pos.character})

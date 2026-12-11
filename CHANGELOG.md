@@ -3,7 +3,7 @@
 #### Highlights
 
 - Added support for Elixir 1.21. The supported runtime combinations now start at Elixir 1.17 and Erlang/OTP 27.
-- Added experimental inlay hints: inferred variable types and call parameter names. Configure them with `elixirLS.inlayHints.variableTypes.{enabled,showOnlyBindings,maxLength,minimumTrust}` and `elixirLS.inlayHints.parameterNames.enabled`
+- Added experimental inlay hints: inferred variable types and call parameter names. Configure them with `elixirLS.inlayHints.variableTypes.{enabled,showOnlyBindings,maxLength,minimumTrust}` and `elixirLS.inlayHints.parameterNames.enabled`. A request spends at most 2 seconds on type hints and then returns what it has; the client is asked to refresh hints when these settings change
 - ElixirLS now parses source with the toxic2 tolerant parser. Folding ranges, selection ranges and document symbols were reimplemented on its range-annotated AST, and navigation providers use it to resolve the symbol under the cursor
 
 #### Improvements
@@ -19,6 +19,8 @@
 
 - Preserve integer types inferred from ranges in function specs.
 - Fixed a language server hang on typespecs with an invalid remote such as `t.Foo` or `module().Foo`
+- Fixed unbounded memory growth when inferring the type of a call whose spec has a self-referential `when` constraint, such as `Code.Fragment.cursor_context/2`
+- Fixed variables bound by tuple patterns in `case`, `with`, `rescue` and `catch` clauses getting internal placeholder types in hover and completion
 - Fixed a language server crash when a formatter plugin is listed in `.formatter.exs` of a non-mix project. Loading the formatter no longer triggers a project compile in the server process
 - Fixed `GenLSP.Structures.*` "module is not available" crashes in projects that depend on `gen_lsp`
 - Fixed a build crash when a Mix compiler returns diagnostics that are not `Mix.Task.Compiler.Diagnostic` structs

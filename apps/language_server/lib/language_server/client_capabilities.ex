@@ -198,6 +198,25 @@ defmodule ElixirLS.LanguageServer.ClientCapabilities do
   end
 
   @doc """
+  Checks if the client supports `workspace/inlayHint/refresh`.
+  """
+  def inlay_hint_refresh_support? do
+    case get() do
+      %GenLSP.Structures.ClientCapabilities{
+        workspace: %GenLSP.Structures.WorkspaceClientCapabilities{
+          inlay_hint: %GenLSP.Structures.InlayHintWorkspaceClientCapabilities{
+            refresh_support: true
+          }
+        }
+      } ->
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
   Checks if the client supports workspace symbol tags.
   """
   def workspace_symbol_tag_support? do
