@@ -17,6 +17,8 @@
 
 #### Fixes
 
+- The debugger now reports compile errors in evaluation responses and preserves compiler warnings.
+
 - Preserve integer types inferred from ranges in function specs.
 - Fixed a language server hang on typespecs with an invalid remote such as `t.Foo` or `module().Foo`
 - Fixed unbounded memory growth when inferring the type of a call whose spec has a self-referential `when` constraint, such as `Code.Fragment.cursor_context/2`
