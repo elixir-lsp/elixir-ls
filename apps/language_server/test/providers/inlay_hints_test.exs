@@ -1230,28 +1230,32 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
     end
 
     test "type hint lands right after a name with combining marks" do
+      expr = if native_expr_typing?(), do: "byte_size(input)", else: "1 + 2"
+
       source = """
       defmodule Sample do
         def run(input) do
-          थि = byte_size(input)
+          थि = #{expr}
           थि
         end
       end
       """
 
       types = source |> hints() |> Enum.filter(&(&1.kind == InlayHintKind.type()))
-      assert {": integer()", " = byte_size(input)"} in anchors(source, types)
+      assert {": integer()", " = #{expr}"} in anchors(source, types)
     end
 
     test "emoji and decomposed accents in a string" do
+      expr = if native_expr_typing?(), do: "length(l)", else: "1 + 2"
+
       source =
         "defmodule Sample do\n  def run(l) do\n" <>
-          "    s = \"👩‍💻e\u0301\"; n = length(l); m = Enum.count(l)\n    {s, n, m}\n  end\nend\n"
+          "    s = \"👩‍💻e\u0301\"; n = #{expr}; m = Enum.count(l)\n    {s, n, m}\n  end\nend\n"
 
       all = hints(source)
 
       assert {"enumerable:", "l)"} in anchors(source, all)
-      assert {": integer()", " = length(l); m = Enum.count(l)"} in anchors(source, all)
+      assert {": integer()", " = #{expr}; m = Enum.count(l)"} in anchors(source, all)
     end
   end
 
@@ -1263,7 +1267,9 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       parser_context = ParserContextBuilder.from_string(source)
       range = SourceFile.full_range(parser_context.source_file)
 
-      {:ok, all} = InlayHints.inlay_hints(parser_context, range, settings: @both_kinds)
+      # Give the control run enough time to type every binding on slower CI workers.
+      {:ok, all} =
+        InlayHints.inlay_hints(parser_context, range, settings: @both_kinds, budget_ms: 5_000)
 
       {:ok, none} =
         InlayHints.inlay_hints(parser_context, range, settings: @both_kinds, budget_ms: -1)
