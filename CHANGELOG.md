@@ -17,6 +17,10 @@
 
 #### Fixes
 
+- Corrected UTF-16 positions around Unicode identifiers in navigation, completion and inlay hints.
+- Reused compiled specs across hints in a request and bounded type expansion for branching constraints.
+- Improved inferred types for assignments, recursive types and overloaded functions on Elixir 1.21.
+
 - The debugger now reports compile errors in evaluation responses and preserves compiler warnings.
 
 - Preserve integer types inferred from ranges in function specs.
