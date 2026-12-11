@@ -8,7 +8,7 @@
 
 #### Improvements
 
-- Added semantic token highlighting for Elixir symbols in clients that augment syntax highlighting.
+- Added semantic token highlighting for Elixir symbols in clients that augment syntax highlighting. Tokens cover modules, function and macro definitions and calls (including bare pipe targets), typespecs and type references, attributes, atoms, keyword keys, numbers, sigils and captures.
 - Updated source analysis for Elixir 1.21 operator precedence, source metadata, Unicode identifiers and native type inference.
 - Telemetry now records only whether the standard library source directory is configured.
 - Native Elixir type inference is now enabled by default for hover, completion and inlay hints. Set the `ELIXIR_LS_TYPE_INFERENCE=false` environment variable to disable it

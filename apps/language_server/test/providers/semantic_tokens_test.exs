@@ -96,6 +96,53 @@ defmodule ElixirLS.LanguageServer.Providers.SemanticTokensTest do
              end)
     end
 
+    # The text each token covers, sliced from the line by UTF-16 code units like a client does.
+    defp covered(text) do
+      lines = String.split(text, "\n")
+      {:ok, %{data: data}} = SemanticTokens.full(sf(text))
+
+      for {l, s, len, t, _m} <- decode(data) do
+        utf16 = lines |> Enum.at(l) |> :unicode.characters_to_binary(:utf8, {:utf16, :big})
+
+        {t,
+         utf16
+         |> binary_part(s * 2, len * 2)
+         |> :unicode.characters_to_binary({:utf16, :big}, :utf8)}
+      end
+    end
+
+    test "UTF-16: grapheme clusters made of several codepoints do not shift later tokens" do
+      # woman + ZWJ + laptop: 1 grapheme, 3 codepoints, 5 UTF-16 units
+      text = ~s(x = "👩‍💻" <> y <> z)
+      {:ok, %{data: data}} = SemanticTokens.full(sf(text))
+
+      assert [{0, 0, 1, "variable", _}, {0, 15, 1, "variable", _}, {0, 20, 1, "variable", _}] =
+               decode(data)
+
+      assert [{"variable", "x"}, {"variable", "y"}, {"variable", "z"}] = covered(text)
+    end
+
+    test "UTF-16: a decomposed character (base + combining mark) does not shift later tokens" do
+      text = "x = \"e\u0301\" <> y <> :z"
+      {:ok, %{data: data}} = SemanticTokens.full(sf(text))
+
+      assert [{0, 0, 1, "variable", _}, {0, 12, 1, "variable", _}, {0, 17, 2, "atom", _}] =
+               decode(data)
+
+      assert [{"variable", "x"}, {"variable", "y"}, {"atom", ":z"}] = covered(text)
+    end
+
+    test "UTF-16: tokens that themselves contain non-ASCII text cover exactly their text" do
+      text = "é = :\"👩‍💻\"; ça_va = [é, :é, k: 1]\r\nb = é"
+      got = covered(text)
+      assert {"variable", "é"} in got
+      assert {"variable", "ça_va"} in got
+      assert {"atom", ":é"} in got
+      assert {"number", "1"} in got
+      assert {"variable", "b"} in got
+      assert Enum.count(got, &(&1 == {"variable", "é"})) == 3
+    end
+
     test "returns an empty stream for empty input, never raises" do
       assert {:ok, %{data: []}} = SemanticTokens.full(sf(""))
       assert {:ok, %{data: data}} = SemanticTokens.full(sf("@@@ (("))

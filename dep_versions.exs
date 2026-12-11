@@ -1,5 +1,5 @@
 [
-  elixir_sense: "5d2bb380d9b3ce8a5b2e8ea2bf25d9479762a97c",
+  elixir_sense: "04e3bd571c9b0807ee6ccb969b2d90e33e0f7744",
   dialyxir_vendored: "accfec9393079abc4a82b7e79a4997f59f085b67",
   jason_v: "f1c10fa9c445cb9f300266122ef18671054b2330",
   erl2ex_vendored: "04f93e55f46d35d0aa3c149616f2c7a6a1ad9311",

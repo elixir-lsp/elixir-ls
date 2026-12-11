@@ -7,7 +7,7 @@ defmodule ElixirLS.LanguageServer.Providers.SemanticTokens do
   lives in `Toxic2.SemanticTokens`; this module only:
 
     1. advertises the legend,
-    2. converts toxic2's 1-based codepoint columns to LSP UTF-16 offsets, and
+    2. converts toxic2's 1-based grapheme columns to LSP UTF-16 offsets, and
     3. delta-encodes the spans into the flat `[Δline, Δstart, length, type, modifiers]` stream.
 
   Toxic2 guarantees every emitted span is single-line and source-ordered, so there is no
@@ -93,7 +93,7 @@ defmodule ElixirLS.LanguageServer.Providers.SemanticTokens do
   # carrying the previous token's (line, utf16-start). Zero-length and out-of-bounds spans are
   # dropped defensively.
   #
-  # Codepoint→UTF-16 conversion uses a running per-line cursor: because spans are ordered and
+  # Grapheme column→UTF-16 conversion uses a running per-line cursor: because spans are ordered and
   # non-overlapping, each line is walked at most once for the whole span stream (instead of
   # re-walking from column 0 twice per token, which is quadratic on long dense lines).
   defp encode(spans, lines) do
@@ -127,25 +127,48 @@ defmodule ElixirLS.LanguageServer.Providers.SemanticTokens do
     rows |> Enum.reverse() |> List.flatten()
   end
 
-  # Cursor: {line0, rest_of_line_binary, codepoint_pos, utf16_pos}. Reuse it when the target is
+  # Cursor: {line0, rest_of_line_binary, grapheme_pos, utf16_pos}. Reuse it when the target is
   # on the same line at-or-after the current position; otherwise rewind to the line start.
   defp seek({line0, _rest, cp, _u16} = cursor, line0, target_cp, _lines) when cp <= target_cp,
     do: cursor
 
   defp seek(_cursor, line0, _target_cp, lines), do: {line0, elem(lines, line0), 0, 0}
 
-  # Walk codepoints forward accumulating UTF-16 units; clamps at end of line (mirrors
-  # CodeUnit.utf16_offset's pegging so malformed columns can't produce garbage).
-  defp advance({_line0, _rest, cp, _u16} = cursor, target_cp) when cp >= target_cp, do: cursor
+  # Walk grapheme clusters forward accumulating UTF-16 units; clamps at end of line so malformed
+  # columns can't produce garbage. Toxic2 columns, like the ones of the Elixir tokenizer, count
+  # grapheme clusters: `👩‍💻` (3 codepoints, 5 UTF-16 units) or `e` + combining accent advance the
+  # column by one.
+  defp advance({_line0, _rest, col, _u16} = cursor, target_col) when col >= target_col, do: cursor
 
-  defp advance({line0, <<c::utf8, rest::binary>>, cp, u16}, target_cp),
-    do: advance({line0, rest, cp + 1, u16 + if(c >= 0x10000, do: 2, else: 1)}, target_cp)
+  # ASCII fast path: an ASCII byte followed by another ASCII byte (or the end of the line) is a
+  # grapheme of its own. `\r\n` is the one ASCII cluster, leave it to the slow path.
+  defp advance({line0, <<c, d, _::binary>> = bin, col, u16}, target_col)
+       when c < 128 and d < 128 and c != ?\r do
+    <<_, rest::binary>> = bin
+    advance({line0, rest, col + 1, u16 + 1}, target_col)
+  end
 
-  # Invalid UTF-8 byte: count it as one unit and keep going (SourceFile text should be valid).
-  defp advance({line0, <<_b, rest::binary>>, cp, u16}, target_cp),
-    do: advance({line0, rest, cp + 1, u16 + 1}, target_cp)
+  defp advance({line0, <<c>>, col, u16}, target_col) when c < 128,
+    do: advance({line0, <<>>, col + 1, u16 + 1}, target_col)
 
-  defp advance({_line0, <<>>, _cp, _u16} = cursor, _target_cp), do: cursor
+  defp advance({_line0, <<>>, _col, _u16} = cursor, _target_col), do: cursor
+
+  defp advance({line0, bin, col, u16}, target_col) do
+    case String.next_grapheme(bin) do
+      {grapheme, rest} ->
+        advance({line0, rest, col + 1, u16 + utf16_units(grapheme, 0)}, target_col)
+
+      nil ->
+        {line0, <<>>, col, u16}
+    end
+  end
+
+  defp utf16_units(<<c::utf8, rest::binary>>, acc),
+    do: utf16_units(rest, acc + if(c >= 0x10000, do: 2, else: 1))
+
+  # Invalid UTF-8 byte: count it as one unit (SourceFile text should be valid).
+  defp utf16_units(<<_b, rest::binary>>, acc), do: utf16_units(rest, acc + 1)
+  defp utf16_units(<<>>, acc), do: acc
 
   defp modifier_bits(mods) do
     Enum.reduce(mods, 0, fn m, bits -> bor(bits, Map.get(@modifier_bit, m, 0)) end)
