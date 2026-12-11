@@ -111,6 +111,18 @@ defmodule ElixirLS.LanguageServer.Providers.SemanticTokensTest do
       end
     end
 
+    test "UTF-16: Unicode identifier spans remain exact after a multi-codepoint string" do
+      text = ~s("👩‍💻"; थि = 1; result = थि)
+      {:ok, %{data: data}} = SemanticTokens.full(sf(text))
+
+      assert decode(data) == [
+               {0, 9, 2, "variable", []},
+               {0, 14, 1, "number", []},
+               {0, 17, 6, "variable", []},
+               {0, 26, 2, "variable", []}
+             ]
+    end
+
     test "UTF-16: grapheme clusters made of several codepoints do not shift later tokens" do
       # woman + ZWJ + laptop: 1 grapheme, 3 codepoints, 5 UTF-16 units
       text = ~s(x = "👩‍💻" <> y <> z)
