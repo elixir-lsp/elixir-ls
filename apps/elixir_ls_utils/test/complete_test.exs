@@ -2114,7 +2114,7 @@ defmodule ElixirLS.Utils.CompletionEngineTest do
                spec:
                  "@spec __info__(:attributes) :: keyword()\n@spec __info__(:compile) :: [term()]\n@spec __info__(:functions) :: [{atom, non_neg_integer}]\n@spec __info__(:macros) :: [{atom, non_neg_integer}]\n@spec __info__(:md5) :: binary()\n@spec __info__(:module) :: module()"
              }
-           ] = expand(~c"String.__in")
+           ] = expand(~c"String.__info")
 
     assert [
              %{

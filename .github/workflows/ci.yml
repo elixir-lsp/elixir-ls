@@ -29,8 +29,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - elixir: 1.16.x
-            otp: 26.x
           - elixir: 1.17.x
             otp: 27.x
           - elixir: 1.18.x
@@ -38,6 +36,8 @@ jobs:
           - elixir: 1.19.x
             otp: 28.x
           - elixir: 1.20.x
+            otp: 29.x
+          - elixir: 1.21.0-rc.0
             otp: 29.x
     steps:
       - uses: actions/checkout@v7
@@ -73,8 +73,6 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - elixir: 1.16.x
-            otp: 26.x
           - elixir: 1.17.x
             otp: 27.x
           - elixir: 1.18.x
@@ -82,6 +80,8 @@ jobs:
           - elixir: 1.19.x
             otp: 28.x
           - elixir: 1.20.x
+            otp: 29.x
+          - elixir: 1.21.0-rc.0
             otp: 29.x
     steps:
       - uses: actions/checkout@v7
@@ -120,29 +120,23 @@ jobs:
       matrix:
         include:
           # Minimum OTP for each supported Elixir
-          - elixir: 1.16.x
-            otp: 26.x
-            os: ubuntu-22.04
-          - elixir: 1.16.x
-            otp: 26.x
-            os: windows-2022
           - elixir: 1.17.x
-            otp: 26.x
+            otp: 27.x
             os: ubuntu-22.04
           - elixir: 1.17.x
-            otp: 26.x
+            otp: 27.x
             os: windows-2022
           - elixir: 1.18.x
-            otp: 26.x
+            otp: 27.x
             os: ubuntu-22.04
           - elixir: 1.18.x
-            otp: 26.x
+            otp: 27.x
             os: windows-2022
           - elixir: 1.19.x
-            otp: 26.x
+            otp: 27.x
             os: ubuntu-22.04
           - elixir: 1.19.x
-            otp: 26.x
+            otp: 27.x
             os: windows-2022
           - elixir: 1.20.x
             otp: 27.x
@@ -150,8 +144,21 @@ jobs:
           - elixir: 1.20.x
             otp: 27.x
             os: windows-2022
+          - elixir: 1.21.0-rc.0
+            otp: 27.x
+            os: ubuntu-22.04
+          - elixir: 1.21.0-rc.0
+            otp: 27.x
+            os: windows-2022
+          # Exercise the intermediate OTP release on the new Elixir version.
+          - elixir: 1.21.0-rc.0
+            otp: 28.x
+            os: ubuntu-22.04
           # Highest OTP on Windows (Linux is covered by smoke_test)
           - elixir: 1.20.x
+            otp: 29.x
+            os: windows-2022
+          - elixir: 1.21.0-rc.0
             otp: 29.x
             os: windows-2022
     env:
