@@ -28,7 +28,9 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
   @native_full_typing ElixirSense.Core.ElixirTypes.available?(:previous)
   defp native_full_typing?, do: @native_full_typing
 
-  defp hints(source, settings \\ %{}) do
+  @both_kinds %{"inlayHints" => %{"parameterNames" => %{"enabled" => true}}}
+
+  defp hints(source, settings \\ @both_kinds) do
     parser_context = ParserContextBuilder.from_string(source)
     range = SourceFile.full_range(parser_context.source_file)
 
@@ -45,7 +47,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       end: %Position{line: end_line, character: end_char}
     }
 
-    {:ok, hints} = InlayHints.inlay_hints(parser_context, range, settings: %{})
+    {:ok, hints} = InlayHints.inlay_hints(parser_context, range, settings: @both_kinds)
     hints
   end
 
@@ -387,6 +389,21 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       # 4 != 3 and the call would be skipped. Getting exactly the 3 params of
       # Enum.reduce/3 (enumerable, acc, fun) proves the fn body stayed intact.
       assert labels == ["enumerable:", "acc:", "fun:"]
+    end
+
+    test "parameter names are opt-in and types remain enabled by default" do
+      result = hints(wrap("total = 1 + 2\nMap.put(arg, :key, total)"), %{})
+      assert [] == param_labels(result)
+      assert ": integer()" in type_labels(result)
+    end
+
+    test "unary type tests skip redundant labels when parameters are enabled" do
+      assert [] ==
+               param_labels(
+                 hints(wrap("is_list(arg)\nKernel.is_integer(arg)\n:erlang.is_atom(arg)"))
+               )
+
+      assert "key:" in param_labels(hints(wrap("Map.put(arg, :key, 1)")))
     end
 
     test "respects the parameterNames toggle" do
@@ -930,7 +947,13 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
     end
 
     test "minimumTrust compiler does not affect parameter-name hints" do
-      settings = %{"inlayHints" => %{"variableTypes" => %{"minimumTrust" => "compiler"}}}
+      settings = %{
+        "inlayHints" => %{
+          "parameterNames" => %{"enabled" => true},
+          "variableTypes" => %{"minimumTrust" => "compiler"}
+        }
+      }
+
       labels = param_labels(hints(wrap("Map.put(acc, :key, 42)"), settings))
       assert "map:" in labels
       assert "key:" in labels
@@ -1019,7 +1042,10 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
 
     test "minimumTrust native does not affect parameter-name hints" do
       settings = %{
-        "inlayHints" => %{"variableTypes" => %{"minimumTrust" => "native"}}
+        "inlayHints" => %{
+          "parameterNames" => %{"enabled" => true},
+          "variableTypes" => %{"minimumTrust" => "native"}
+        }
       }
 
       labels = param_labels(hints(wrap("Map.put(acc, :key, 42)"), settings))
@@ -1237,8 +1263,10 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       parser_context = ParserContextBuilder.from_string(source)
       range = SourceFile.full_range(parser_context.source_file)
 
-      {:ok, all} = InlayHints.inlay_hints(parser_context, range, settings: %{})
-      {:ok, none} = InlayHints.inlay_hints(parser_context, range, settings: %{}, budget_ms: -1)
+      {:ok, all} = InlayHints.inlay_hints(parser_context, range, settings: @both_kinds)
+
+      {:ok, none} =
+        InlayHints.inlay_hints(parser_context, range, settings: @both_kinds, budget_ms: -1)
 
       assert length(type_labels(all)) >= 400
       # parameter names do not depend on the budget
@@ -1256,7 +1284,10 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
           # the server runs every request in a process of its own
           {pid, monitor} =
             spawn_monitor(fn ->
-              InlayHints.inlay_hints(parser_context, range, settings: %{}, hard_limit_ms: 0)
+              InlayHints.inlay_hints(parser_context, range,
+                settings: @both_kinds,
+                hard_limit_ms: 0
+              )
             end)
 
           assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}, 5_000
@@ -1272,7 +1303,10 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       before = Process.info(self(), :max_heap_size)
 
       assert {:ok, [_ | _]} =
-               InlayHints.inlay_hints(parser_context, range, settings: %{}, hard_limit_ms: 50)
+               InlayHints.inlay_hints(parser_context, range,
+                 settings: @both_kinds,
+                 hard_limit_ms: 50
+               )
 
       assert Process.info(self(), :max_heap_size) == before
       # the watchdog is gone, nothing stops this process afterwards
@@ -1296,7 +1330,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       range = SourceFile.full_range(parser_context.source_file)
 
       {micros, {:ok, hints}} =
-        :timer.tc(fn -> InlayHints.inlay_hints(parser_context, range, settings: %{}) end)
+        :timer.tc(fn -> InlayHints.inlay_hints(parser_context, range, settings: @both_kinds) end)
 
       assert micros < 5_000_000
       assert "code:" in param_labels(hints) or param_labels(hints) != []

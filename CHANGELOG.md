@@ -3,7 +3,7 @@
 #### Highlights
 
 - Added support for Elixir 1.21. The supported runtime combinations now start at Elixir 1.17 and Erlang/OTP 27.
-- Added experimental inlay hints: inferred variable types and call parameter names. Configure them with `elixirLS.inlayHints.variableTypes.{enabled,showOnlyBindings,maxLength,minimumTrust}` and `elixirLS.inlayHints.parameterNames.enabled`. A request spends at most 2 seconds on type hints and then returns what it has, and is stopped if it runs for 10 seconds or allocates 2 GB; the client is asked to refresh hints when these settings change
+- Experimental inlay hints show inferred variable types by default. Configure `elixirLS.inlayHints.variableTypes.{enabled,showOnlyBindings,maxLength,minimumTrust}` or enable `elixirLS.inlayHints.parameterNames.enabled` to see call parameter names. Changing these settings refreshes hints in supported clients.
 - ElixirLS now parses source with the toxic2 tolerant parser. Folding ranges, selection ranges and document symbols were reimplemented on its range-annotated AST, and navigation providers use it to resolve the symbol under the cursor
 
 #### Improvements
