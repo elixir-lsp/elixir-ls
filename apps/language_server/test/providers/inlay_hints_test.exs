@@ -1246,20 +1246,37 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       assert param_labels(none) == param_labels(all)
     end
 
-    test "a request that does not finish is abandoned without hints" do
+    test "a request that does not finish is stopped" do
       source = wrap(@many_bindings)
       parser_context = ParserContextBuilder.from_string(source)
       range = SourceFile.full_range(parser_context.source_file)
 
       log =
         ExUnit.CaptureLog.capture_log(fn ->
-          assert {:ok, []} =
-                   InlayHints.inlay_hints(parser_context, range, settings: %{}, hard_limit_ms: 0)
+          # the server runs every request in a process of its own
+          {pid, monitor} =
+            spawn_monitor(fn ->
+              InlayHints.inlay_hints(parser_context, range, settings: %{}, hard_limit_ms: 0)
+            end)
+
+          assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}, 5_000
         end)
 
       assert log =~ "exceeded 0ms"
-      # the caller keeps its own exit handling
-      refute Process.info(self(), :trap_exit) == {:trap_exit, true}
+    end
+
+    test "the limits do not outlive the request" do
+      source = wrap("total = 1 + 2")
+      parser_context = ParserContextBuilder.from_string(source)
+      range = SourceFile.full_range(parser_context.source_file)
+      before = Process.info(self(), :max_heap_size)
+
+      assert {:ok, [_ | _]} =
+               InlayHints.inlay_hints(parser_context, range, settings: %{}, hard_limit_ms: 50)
+
+      assert Process.info(self(), :max_heap_size) == before
+      # the watchdog is gone, nothing stops this process afterwards
+      Process.sleep(150)
     end
 
     test "a spec with a recursive `when` constraint does not hang the request" do

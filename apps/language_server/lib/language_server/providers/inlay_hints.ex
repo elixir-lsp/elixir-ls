@@ -56,12 +56,11 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
   @default_max_label_length 60
   # Time a request may spend on type hints before it returns what it has.
   @budget_ms 2_000
-  # Time after which the request is abandoned (a single inference that does
-  # not return cannot be interrupted any other way).
+  # Time after which the request is stopped.
   @hard_limit_ms 10_000
-  # 2 GB on a 64 bit VM. The metadata of a very large file alone takes over
-  # 100 MB once copied to the worker, a runaway expansion passes this in seconds.
-  @max_heap_words 256 * 1024 * 1024
+  # Memory a request may allocate on top of what its process already holds:
+  # 2 GB on a 64 bit VM. A runaway expansion passes this in seconds.
+  @max_heap_growth_words 256 * 1024 * 1024
 
   # Macros whose first argument is a definition head, not a call.
   @def_forms ~w(def defp defmacro defmacrop defguard defguardp defdelegate)a
@@ -84,51 +83,45 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHints do
     budget = Keyword.get(opts, :budget_ms, @budget_ms)
     hard_limit = Keyword.get(opts, :hard_limit_ms, @hard_limit_ms)
 
-    # Type inference runs on arbitrary user code and specs, so the work is done
-    # in a process of its own with a time and a memory limit: a request must
-    # never take the server down, the worst it may do is return fewer hints.
-    parent = self()
-    ref = make_ref()
+    # Type inference runs on arbitrary user code and specs, so a request is
+    # bounded in time and memory. The limits apply to the calling process (the
+    # server runs every request in a process of its own): handing the work to
+    # another process would copy the metadata, which for a large file is
+    # hundreds of megabytes. A request over a limit is killed, the server
+    # answers it with an error and carries on.
+    {:total_heap_size, heap_words} = Process.info(self(), :total_heap_size)
 
-    {pid, monitor} =
-      spawn_monitor(fn ->
-        Process.flag(:max_heap_size, %{size: @max_heap_words, kill: true, error_logger: false})
-        deadline = System.monotonic_time(:millisecond) + budget
-        send(parent, {ref, compute_hints(context, range, config, deadline)})
-      end)
+    previous =
+      Process.flag(:max_heap_size, %{
+        size: heap_words + @max_heap_growth_words,
+        kill: true,
+        error_logger: false
+      })
 
-    # Cancelling the request exits this process. The worker is not linked to
-    # it (its being killed must not take the request down), so a watchdog
-    # stops the worker when this process goes away first.
+    watchdog = start_watchdog(self(), hard_limit)
+
+    try do
+      deadline = System.monotonic_time(:millisecond) + budget
+      {:ok, compute_hints(context, range, config, deadline)}
+    after
+      Process.exit(watchdog, :kill)
+      Process.flag(:max_heap_size, previous)
+    end
+  end
+
+  # A single inference that does not return cannot be interrupted from inside.
+  defp start_watchdog(request, hard_limit) do
     spawn(fn ->
-      parent_monitor = Process.monitor(parent)
-      worker_monitor = Process.monitor(pid)
+      monitor = Process.monitor(request)
 
       receive do
-        {:DOWN, ^parent_monitor, :process, _, _} -> Process.exit(pid, :kill)
-        {:DOWN, ^worker_monitor, :process, _, _} -> :ok
+        {:DOWN, ^monitor, :process, _, _} -> :ok
+      after
+        hard_limit ->
+          Logger.warning("[ElixirLS.InlayHints] request exceeded #{hard_limit}ms, stopping it")
+          Process.exit(request, :kill)
       end
     end)
-
-    receive do
-      {^ref, hints} ->
-        Process.demonitor(monitor, [:flush])
-        {:ok, hints}
-
-      {:DOWN, ^monitor, :process, ^pid, reason} ->
-        Logger.warning("[ElixirLS.InlayHints] request failed: #{inspect(reason, limit: 20)}")
-        {:ok, []}
-    after
-      hard_limit ->
-        Process.demonitor(monitor, [:flush])
-        Process.exit(pid, :kill)
-
-        Logger.warning(
-          "[ElixirLS.InlayHints] request exceeded #{hard_limit}ms, no hints returned"
-        )
-
-        {:ok, []}
-    end
   end
 
   defp compute_hints(context, range, config, deadline) do
