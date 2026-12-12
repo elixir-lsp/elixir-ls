@@ -22,12 +22,29 @@ This repo is a community-maintained fork. The original repository [JakeBecker/el
 - Find references to functions and modules (Thanks to @mattbaker)
 - Quick symbol lookup in file (Thanks to @mattbaker)
 - Quick symbol lookup in workspace and stdlib (both Elixir and erlang) (@lukaszsamson)
-- Semantic token highlighting as an overlay on top of the editor's syntax highlighting. It is skipped for clients that declare `augmentsSyntaxTokens: false`; in other clients it can be turned off in the editor's semantic highlighting settings
-- Experimental inlay hints show inferred variable types by default. Configure `elixirLS.inlayHints.variableTypes.{enabled,showOnlyBindings,maxLength,minimumTrust}` or enable `elixirLS.inlayHints.parameterNames.enabled` to see call parameter names. Changing these settings refreshes hints in supported clients.
+- Optional [inlay hints and semantic highlighting](#inlay-hints-and-semantic-highlighting)
 
 ![Screenshot](images/screenshot.png?raw=true)
 
 Note: On its first run, Dialyzer will build a PLT cache.  This will take a considerable amount of CPU time (usually 10+ minutes). After that is complete, the CPU usage will go back to normal. Alternatively, instead of waiting you can disable Dialyzer in the settings.
+
+## Inlay hints and semantic highlighting
+
+Both features are off by default. Enable either independently in your editor’s ElixirLS configuration. For LSP clients that send nested settings, use the following structure.
+
+```json
+{
+  "elixirLS": {
+    "inlayHints": { "enabled": true },
+    "semanticTokens": { "enabled": true }
+  }
+}
+```
+
+For `workspace/configuration` requests for the `elixirLS` section, return the inner object. Clients that support refresh apply changes without reopening the document.
+
+- **Inlay hints** show inferred variable types at bindings. To also show parameter names at call sites, enable `elixirLS.inlayHints.parameterNames.enabled`. For parameter names only, disable `elixirLS.inlayHints.variableTypes.enabled`. The main switch takes precedence over both settings.
+- **Semantic highlighting** adds colors for Elixir symbols such as modules, functions and types. It requires a client that supports augmenting syntax highlighting. Turning it off leaves syntax highlighting intact.
 
 ## IDE plugins
 

@@ -45,6 +45,44 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
 
   # ── A1: capability advertisement ─────────────────────────────────────────
 
+  defp initialize_with_hints(server) do
+    fake_initialize(server)
+    :sys.replace_state(server, &%{&1 | settings: %{"inlayHints" => %{"enabled" => true}}})
+  end
+
+  test "inlay hints require explicit opt-in even when variable types are enabled", %{
+    server: server
+  } do
+    in_fixture(__DIR__, "clean", fn ->
+      fake_initialize(server)
+      uri = "file:///gate.ex"
+      Server.receive_packet(server, did_open(uri, "elixir", 1, "total = 1 + 2\n"))
+
+      params = %{
+        "textDocument" => %{"uri" => uri},
+        "range" => %{
+          "start" => %{"line" => 0, "character" => 0},
+          "end" => %{"line" => 1, "character" => 0}
+        }
+      }
+
+      Server.receive_packet(server, request(8, "textDocument/inlayHint", params))
+      assert_receive %{"id" => 8, "result" => []}, 1000
+
+      for {id, enabled} <- [{9, true}, {10, false}] do
+        settings = %{
+          "inlayHints" => %{"enabled" => enabled, "variableTypes" => %{"enabled" => true}}
+        }
+
+        config = Map.merge(settings, %{"autoBuild" => false, "dialyzerEnabled" => false})
+        Server.receive_packet(server, did_change_configuration(%{"elixirLS" => config}))
+        Server.receive_packet(server, request(id, "textDocument/inlayHint", params))
+        assert_receive %{"id" => ^id, "result" => result}, 5000
+        if enabled, do: assert([%{"label" => ": integer()"}] = result), else: assert(result == [])
+      end
+    end)
+  end
+
   describe "initialize — inlayHintProvider capability" do
     test "inlayHintProvider is advertised with resolveProvider: false", %{server: server} do
       in_fixture(__DIR__, "clean", fn ->
@@ -83,7 +121,7 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
         end
         """
 
-        fake_initialize(server)
+        initialize_with_hints(server)
         Server.receive_packet(server, did_open(uri, "elixir", 1, code))
 
         Server.receive_packet(
@@ -117,7 +155,7 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
         end
         """
 
-        fake_initialize(server)
+        initialize_with_hints(server)
         Server.receive_packet(server, did_open(uri, "elixir", 1, code))
 
         Server.receive_packet(
@@ -162,7 +200,7 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
         end
         """
 
-        fake_initialize(server)
+        initialize_with_hints(server)
         Server.receive_packet(server, did_open(uri, "elixir", 1, code))
 
         # Full range
@@ -224,7 +262,7 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
         end
         """
 
-        fake_initialize(server)
+        initialize_with_hints(server)
         Server.receive_packet(server, did_open(uri, "elixir", 1, code))
 
         Server.receive_packet(
@@ -271,7 +309,7 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
         end
         """
 
-        fake_initialize(server)
+        initialize_with_hints(server)
         Server.receive_packet(server, did_open(uri, "elixir", 1, code))
 
         # Send inlay hint request then immediately cancel it.
@@ -315,14 +353,24 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
       assert_receive(%{"id" => 1, "result" => %{"capabilities" => %{}}}, 1000)
       Server.receive_packet(server, notification("initialized", %{}))
 
-      base = %{"autoBuild" => false, "dialyzerEnabled" => false}
+      base = %{
+        "autoBuild" => false,
+        "dialyzerEnabled" => false,
+        "inlayHints" => %{"enabled" => false}
+      }
+
       Server.receive_packet(server, did_change_configuration(%{"elixirLS" => base}))
       :sys.get_state(server)
       base
     end
 
-    defp disable_parameter_names(server, base) do
-      config = Map.put(base, "inlayHints", %{"parameterNames" => %{"enabled" => false}})
+    defp enable_hints(server, base) do
+      config =
+        Map.put(base, "inlayHints", %{
+          "enabled" => true,
+          "parameterNames" => %{"enabled" => false}
+        })
+
       Server.receive_packet(server, did_change_configuration(%{"elixirLS" => config}))
       :sys.get_state(server)
     end
@@ -339,7 +387,7 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
 
         refute_receive(%{"method" => "workspace/inlayHint/refresh"}, 200)
 
-        disable_parameter_names(server, base)
+        enable_hints(server, base)
         assert_receive(%{"method" => "workspace/inlayHint/refresh", "id" => _}, 1000)
 
         # an unrelated change does not refresh
@@ -348,7 +396,10 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
           did_change_configuration(%{
             "elixirLS" =>
               base
-              |> Map.put("inlayHints", %{"parameterNames" => %{"enabled" => false}})
+              |> Map.put("inlayHints", %{
+                "enabled" => true,
+                "parameterNames" => %{"enabled" => false}
+              })
               |> Map.put("signatureAfterComplete", false)
           })
         )
@@ -361,7 +412,7 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
     test "is not requested when the client does not support it", %{server: server} do
       in_fixture(__DIR__, "clean", fn ->
         base = configure(server, %{"workspace" => %{"configuration" => false}})
-        disable_parameter_names(server, base)
+        enable_hints(server, base)
         refute_receive(%{"method" => "workspace/inlayHint/refresh"}, 300)
       end)
     end

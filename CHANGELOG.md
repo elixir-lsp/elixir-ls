@@ -3,12 +3,12 @@
 #### Highlights
 
 - Added support for Elixir 1.21. The supported runtime combinations now start at Elixir 1.17 and Erlang/OTP 27.
-- Experimental inlay hints show inferred variable types by default. Configure `elixirLS.inlayHints.variableTypes.{enabled,showOnlyBindings,maxLength,minimumTrust}` or enable `elixirLS.inlayHints.parameterNames.enabled` to see call parameter names. Changing these settings refreshes hints in supported clients.
+- Enable experimental inlay hints with `elixirLS.inlayHints.enabled`. Variable types appear by default once enabled. Parameter names require `elixirLS.inlayHints.parameterNames.enabled`.
 - ElixirLS now parses source with the toxic2 tolerant parser. Folding ranges, selection ranges and document symbols were reimplemented on its range-annotated AST, and navigation providers use it to resolve the symbol under the cursor
 
 #### Improvements
 
-- Added semantic token highlighting for Elixir symbols in clients that augment syntax highlighting. Tokens cover modules, function and macro definitions and calls (including bare pipe targets), typespecs and type references, attributes, atoms, keyword keys, numbers, sigils and captures.
+- Enable optional semantic highlighting with `elixirLS.semanticTokens.enabled` in clients that augment syntax highlighting. Tokens cover modules, function and macro definitions and calls (including bare pipe targets), typespecs and type references, attributes, atoms, keyword keys, numbers, sigils and captures.
 - Updated source analysis for Elixir 1.21 operator precedence, source metadata, Unicode identifiers and native type inference.
 - Telemetry now records only whether the standard library source directory is configured.
 - Native Elixir type inference is now enabled by default for hover, completion and inlay hints. Set the `ELIXIR_LS_TYPE_INFERENCE=false` environment variable to disable it

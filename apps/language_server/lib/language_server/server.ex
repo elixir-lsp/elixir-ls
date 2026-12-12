@@ -1736,7 +1736,7 @@ defmodule ElixirLS.LanguageServer.Server do
              range: request_range
            }
          },
-         state = %__MODULE__{}
+         state = %__MODULE__{settings: %{"inlayHints" => %{"enabled" => true}}}
        ) do
     source_file = get_source_file(state, uri)
 
@@ -1744,7 +1744,7 @@ defmodule ElixirLS.LanguageServer.Server do
       if String.ends_with?(uri, [".ex", ".exs"]) or source_file.language_id in ["elixir"] do
         parser_context = Parser.parse_immediate(uri, source_file)
 
-        InlayHints.inlay_hints(parser_context, request_range, settings: state.settings || %{})
+        InlayHints.inlay_hints(parser_context, request_range, settings: state.settings)
       else
         {:ok, []}
       end
@@ -1753,13 +1753,15 @@ defmodule ElixirLS.LanguageServer.Server do
     {:async, fun, state}
   end
 
+  defp handle_request(%GenLSP.Requests.TextDocumentInlayHint{}, state), do: {:ok, [], state}
+
   defp handle_request(
          %GenLSP.Requests.TextDocumentSemanticTokensFull{
            params: %GenLSP.Structures.SemanticTokensParams{
              text_document: %GenLSP.Structures.TextDocumentIdentifier{uri: uri}
            }
          },
-         state = %__MODULE__{}
+         state = %__MODULE__{settings: %{"semanticTokens" => %{"enabled" => true}}}
        ) do
     source_file = get_source_file(state, uri)
 
@@ -1782,7 +1784,7 @@ defmodule ElixirLS.LanguageServer.Server do
              range: range
            }
          },
-         state = %__MODULE__{}
+         state = %__MODULE__{settings: %{"semanticTokens" => %{"enabled" => true}}}
        ) do
     source_file = get_source_file(state, uri)
 
@@ -1796,6 +1798,14 @@ defmodule ElixirLS.LanguageServer.Server do
     end
 
     {:async, fun, state}
+  end
+
+  defp handle_request(%{__struct__: type}, state)
+       when type in [
+              GenLSP.Requests.TextDocumentSemanticTokensFull,
+              GenLSP.Requests.TextDocumentSemanticTokensRange
+            ] do
+    {:ok, %GenLSP.Structures.SemanticTokens{data: []}, state}
   end
 
   defp handle_request(
@@ -2423,24 +2433,26 @@ defmodule ElixirLS.LanguageServer.Server do
     :ok
   end
 
-  # Hints already on screen were computed with the previous settings. The
-  # client only asks again when the document changes, unless told to refresh.
-  defp maybe_refresh_inlay_hints(prev_settings, settings)
-       when is_map(prev_settings) and is_map(settings) do
-    if Map.get(prev_settings, "inlayHints") != Map.get(settings, "inlayHints") and
-         ElixirLS.LanguageServer.ClientCapabilities.inlay_hint_refresh_support?() do
-      # the request waits for the client's response, do not hold the server up
+  defp active_feature(%{"enabled" => true} = options), do: options
+  defp active_feature(_), do: nil
+
+  # The client may request decorations before the initial configuration arrives.
+  # Refresh asynchronously so the server can process the client's response.
+  defp refresh_editor_features(previous, settings) do
+    if active_feature(previous["inlayHints"]) != active_feature(settings["inlayHints"]) and
+         ClientCapabilities.inlay_hint_refresh_support?() do
       spawn(fn -> JsonRpc.inlay_hint_refresh_request() end)
     end
 
-    :ok
+    if active_feature(previous["semanticTokens"]) != active_feature(settings["semanticTokens"]) and
+         ClientCapabilities.semantic_tokens_refresh_support?() do
+      spawn(fn -> JsonRpc.semantic_tokens_refresh_request() end)
+    end
   end
-
-  defp maybe_refresh_inlay_hints(_prev_settings, _settings), do: :ok
 
   defp set_settings(state = %__MODULE__{settings: prev_settings}, settings)
        when settings != prev_settings do
-    maybe_refresh_inlay_hints(prev_settings, settings)
+    refresh_editor_features(prev_settings, settings)
 
     enable_dialyzer =
       ElixirLS.LanguageServer.Dialyzer.Utils.check_support() == :ok and

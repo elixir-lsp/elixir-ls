@@ -217,6 +217,25 @@ defmodule ElixirLS.LanguageServer.ClientCapabilities do
   end
 
   @doc """
+  Checks if the client supports `workspace/semanticTokens/refresh`.
+  """
+  def semantic_tokens_refresh_support? do
+    case get() do
+      %GenLSP.Structures.ClientCapabilities{
+        workspace: %GenLSP.Structures.WorkspaceClientCapabilities{
+          semantic_tokens: %GenLSP.Structures.SemanticTokensWorkspaceClientCapabilities{
+            refresh_support: true
+          }
+        }
+      } ->
+        true
+
+      _ ->
+        false
+    end
+  end
+
+  @doc """
   Checks if the client supports workspace symbol tags.
   """
   def workspace_symbol_tag_support? do

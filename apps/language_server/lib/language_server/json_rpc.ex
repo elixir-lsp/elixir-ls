@@ -222,6 +222,12 @@ defmodule ElixirLS.LanguageServer.JsonRpc do
     })
   end
 
+  def semantic_tokens_refresh_request(server \\ __MODULE__) do
+    send_request(server, %GenLSP.Requests.WorkspaceSemanticTokensRefresh{
+      id: System.unique_integer([:positive])
+    })
+  end
+
   def show_message_request(server \\ __MODULE__, type, message, actions) do
     # Generate a unique request ID
     request_id = System.unique_integer([:positive])
