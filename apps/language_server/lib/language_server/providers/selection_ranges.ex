@@ -27,7 +27,16 @@ defmodule ElixirLS.LanguageServer.Providers.SelectionRanges do
 
   def selection_ranges(text, positions, options \\ []) do
     lines = SourceFile.lines(text)
-    full_file_range = full_range(lines)
+    index = SourceFile.position_index(lines)
+    last = length(lines) - 1
+
+    {_, end_col} =
+      SourceFile.lsp_position_to_elixir(
+        index,
+        {last, SourceFile.line_length_utf16(List.last(lines))}
+      )
+
+    full_file_range = range(0, 0, last, end_col - 1)
 
     formatted_lines = FoldingRange.Line.format_string(text)
 
@@ -59,7 +68,7 @@ defmodule ElixirLS.LanguageServer.Providers.SelectionRanges do
       |> FoldingRange.Indentation.pair_cells()
 
     for %GenLSP.Structures.Position{line: line, character: character} <- positions do
-      {line, character} = SourceFile.lsp_position_to_elixir(lines, {line, character})
+      {line, character} = SourceFile.lsp_position_to_elixir(index, {line, character})
       # for convenance the code in this module uses 0 based indexing
       {line, character} = {line - 1, character - 1}
 
@@ -86,7 +95,7 @@ defmodule ElixirLS.LanguageServer.Providers.SelectionRanges do
         raise "merged_ranges are not increasingly narrowing"
       end
 
-      to_nested_lsp_message(merged_ranges, lines)
+      to_nested_lsp_message(merged_ranges, index)
     end
   end
 
@@ -274,12 +283,12 @@ defmodule ElixirLS.LanguageServer.Providers.SelectionRanges do
 
   defp delimiters({:., _dmeta, [_left, sym]}, _parent, rsl, rsc) when is_atom(sym) do
     # remote call `Mod.fun(...)` - the `(` sits right after the function name
-    {rsl, rsc + String.length(Atom.to_string(sym)), 1, 1}
+    {rsl, rsc + SourceFile.identifier_length(sym), 1, 1}
   end
 
   defp delimiters(form, _parent, rsl, rsc) when is_atom(form) do
     # local call `fun(...)` - the `(` sits right after the name
-    {rsl, rsc + String.length(Atom.to_string(form)), 1, 1}
+    {rsl, rsc + SourceFile.identifier_length(form), 1, 1}
   end
 
   defp delimiters(_form, _parent, rsl, rsc), do: {rsl, rsc, 1, 1}

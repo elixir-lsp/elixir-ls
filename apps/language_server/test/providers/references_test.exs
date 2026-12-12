@@ -156,6 +156,15 @@ defmodule ElixirLS.LanguageServer.Providers.ReferencesTest do
            ]
   end
 
+  test "references include whole combining identifiers" do
+    text = "थि = 1; थि"
+    uri = "file:///sample.ex"
+    parser_context = ParserContextBuilder.from_string(text)
+    {line, char} = SourceFile.lsp_position_to_elixir(text, {0, 8})
+    references = References.references(parser_context, uri, line, char, true, File.cwd!())
+    assert Enum.map(references, & &1.range) == [range(0, 0, 0, 2), range(0, 8, 0, 10)]
+  end
+
   test "respects includeDeclaration flag for variables" do
     file_path = FixtureHelpers.get_path("references_referenced.ex")
     parser_context = ParserContextBuilder.from_path(file_path)

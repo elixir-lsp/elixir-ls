@@ -9,6 +9,7 @@ defmodule ElixirLS.LanguageServer.Providers.References.Locator do
   This module provides References to function or module identified at the provided location.
   """
 
+  alias ElixirLS.LanguageServer.SourceFile
   alias ElixirSense.Core.Binding
   require ElixirSense.Core.Introspection, as: Introspection
   alias ElixirSense.Core.Metadata
@@ -316,7 +317,7 @@ defmodule ElixirLS.LanguageServer.Providers.References.Locator do
 
     {start_column, end_column} =
       if call.line != nil and call.column != nil do
-        func_length = func |> to_string() |> String.length()
+        func_length = SourceFile.identifier_length(func)
         {call.column, call.column + func_length}
       else
         {1, 1}
@@ -338,7 +339,7 @@ defmodule ElixirLS.LanguageServer.Providers.References.Locator do
         start: %{line: line || 1, column: column || 1},
         end: %{
           line: line || 1,
-          column: if(column != nil, do: column + String.length(subject), else: 1)
+          column: if(column != nil, do: column + SourceFile.identifier_length(subject), else: 1)
         }
       }
     }

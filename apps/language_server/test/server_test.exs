@@ -504,6 +504,98 @@ defmodule ElixirLS.LanguageServer.ServerTest do
     end
   end
 
+  describe "semantic tokens" do
+    test "advertises full and range support and serves requests", %{server: server} do
+      in_fixture(__DIR__, "clean", fn ->
+        Server.receive_packet(
+          server,
+          initialize_req(1, root_uri(), %{
+            "workspace" => %{"semanticTokens" => %{"refreshSupport" => true}}
+          })
+        )
+
+        assert_receive %{
+                         "id" => 1,
+                         "result" => %{
+                           "capabilities" => %{
+                             "semanticTokensProvider" => %{"full" => true, "range" => true}
+                           }
+                         }
+                       },
+                       1000
+
+        uri = SourceFile.Path.to_uri("semantic.ex")
+        Server.receive_packet(server, did_open(uri, "elixir", 1, "defmodule Foo do\nend\n"))
+
+        params = %{"textDocument" => %{"uri" => uri}}
+
+        range = %{
+          "start" => %{"line" => 0, "character" => 0},
+          "end" => %{"line" => 1, "character" => 0}
+        }
+
+        requests = fn id ->
+          Server.receive_packet(server, request(id, "textDocument/semanticTokens/full", params))
+
+          Server.receive_packet(
+            server,
+            request(id + 1, "textDocument/semanticTokens/range", Map.put(params, "range", range))
+          )
+        end
+
+        requests.(2)
+        assert_receive %{"id" => 2, "result" => %{"data" => []}}, 1000
+        assert_receive %{"id" => 3, "result" => %{"data" => []}}, 1000
+
+        for {id, enabled} <- [{4, true}, {6, false}] do
+          config = %{
+            "autoBuild" => false,
+            "dialyzerEnabled" => false,
+            "semanticTokens" => %{"enabled" => enabled}
+          }
+
+          Server.receive_packet(server, did_change_configuration(%{"elixirLS" => config}))
+
+          assert_receive %{"method" => "workspace/semanticTokens/refresh", "id" => refresh_id},
+                         1000
+
+          JsonRpc.receive_packet(response(refresh_id, nil))
+          requests.(id)
+
+          for request_id <- [id, id + 1] do
+            assert_receive %{"id" => ^request_id, "result" => %{"data" => data}}, 1000
+            if enabled, do: assert([_ | _] = data), else: assert(data == [])
+          end
+        end
+
+        wait_until_compiled(server)
+      end)
+    end
+
+    test "does not advertise tokens to a client that replaces syntax highlighting", %{
+      server: server
+    } do
+      in_fixture(__DIR__, "clean", fn ->
+        caps = %{
+          "textDocument" => %{
+            "semanticTokens" => %{
+              "requests" => %{"full" => true},
+              "tokenTypes" => [],
+              "tokenModifiers" => [],
+              "formats" => ["relative"],
+              "augmentsSyntaxTokens" => false
+            }
+          }
+        }
+
+        Server.receive_packet(server, initialize_req(1, root_uri(), caps))
+        assert_receive %{"id" => 1, "result" => %{"capabilities" => capabilities}}, 1000
+        assert capabilities["semanticTokensProvider"] == nil
+        wait_until_compiled(server)
+      end)
+    end
+  end
+
   describe "text synchronization" do
     test "textDocument/didOpen no parse errors", %{server: server} do
       in_fixture(__DIR__, "clean", fn ->

@@ -1,4 +1,47 @@
-### Unreleased
+### v0.32.0: Unreleased
+
+#### Highlights
+
+- Added support for Elixir 1.21. The supported runtime combinations now start at Elixir 1.17 and Erlang/OTP 27.
+- Enable experimental inlay hints with `elixirLS.inlayHints.enabled`. Variable types appear by default once enabled. Parameter names require `elixirLS.inlayHints.parameterNames.enabled`.
+- ElixirLS now parses source with the toxic2 tolerant parser. Folding ranges, selection ranges and document symbols were reimplemented on its range-annotated AST, and navigation providers use it to resolve the symbol under the cursor
+
+#### Improvements
+
+- Enable optional semantic highlighting with `elixirLS.semanticTokens.enabled` in clients that augment syntax highlighting. Tokens cover modules, function and macro definitions and calls (including bare pipe targets), typespecs and type references, attributes, atoms, keyword keys, numbers, sigils and captures.
+- Updated source analysis for Elixir 1.21 operator precedence, source metadata, Unicode identifiers and native type inference.
+- Telemetry now records only whether the standard library source directory is configured.
+- Native Elixir type inference is now enabled by default for hover, completion and inlay hints. Set the `ELIXIR_LS_TYPE_INFERENCE=false` environment variable to disable it
+- Go to definition, references, implementations and hover now also resolve when the cursor is right after the end of a symbol
+- Go to definition now resolves functions ending with `?` or `!` that are defined by macros [Paweł Świątkowski](https://github.com/katafrakt)
+
+#### Fixes
+
+- Corrected UTF-16 positions around Unicode identifiers in navigation, completion and inlay hints.
+- Reused compiled specs across hints in a request and bounded type expansion for branching constraints.
+- Improved inferred types for assignments, recursive types and overloaded functions on Elixir 1.21.
+
+- The debugger now reports compile errors in evaluation responses and preserves compiler warnings.
+
+- Preserve integer types inferred from ranges in function specs.
+- Fixed a language server hang on typespecs with an invalid remote such as `t.Foo` or `module().Foo`
+- Fixed unbounded memory growth when inferring the type of a call whose spec has a self-referential `when` constraint, such as `Code.Fragment.cursor_context/2`
+- Fixed variables bound by tuple patterns in `case`, `with`, `rescue` and `catch` clauses getting internal placeholder types in hover and completion
+- Fixed a language server crash when a formatter plugin is listed in `.formatter.exs` of a non-mix project. Loading the formatter no longer triggers a project compile in the server process
+- Fixed `GenLSP.Structures.*` "module is not available" crashes in projects that depend on `gen_lsp`
+- Fixed a build crash when a Mix compiler returns diagnostics that are not `Mix.Task.Compiler.Diagnostic` structs
+- Fixed parser crashes on HEEx templates using LiveView 1.2 macro components
+- Fixed a parser crash on files containing aliases or other names longer than the atom length limit
+- Fixed completion, signature help and hover crashes on corrupt or partially written `.beam` files
+- Fixed a completion crash on unrecognized cursor contexts
+- Fixed a completion crash on suggestions from third-party plugins that do not provide `default_args`
+- Fixed a hover crash on `%var.field{}`-like struct expressions
+- Fixed a go to definition, references and hover crash on multi-alias expressions whose combined name is too long
+- Fixed a call hierarchy crash on calls to anonymous functions held in variables or module attributes
+- Fixed a crash when suggesting specs before the dialyzer PLT is ready
+- Fixed `llmEnvironment` command and MCP `get_environment` responses that could not be encoded as JSON
+- Debug adapter: fixed a crash when a conditional breakpoint is hit after it was removed
+- Debug adapter: keep variable references from evaluated expressions after continuing all threads
 
 ### v0.31.1: 11 June 2026
 

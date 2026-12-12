@@ -648,6 +648,33 @@ defmodule ElixirLS.LanguageServer.SourceFileTest do
   end
 
   describe "positions" do
+    test "tokenizer columns and UTF-16 offsets round trip across combining identifiers" do
+      text = ~s("👩‍💻"; थि = 1; result = थि)
+
+      for source <- [text, SourceFile.lines(text), SourceFile.position_index(text)],
+          {column, offset} <- [{6, 9}, {8, 11}, {11, 14}, {14, 17}, {23, 26}, {25, 28}] do
+        assert SourceFile.elixir_position_to_lsp(source, {1, column}) == {0, offset}
+        assert SourceFile.lsp_position_to_elixir(source, {0, offset}) == {1, column}
+      end
+    end
+
+    test "cursor between graphemes of a combining identifier" do
+      assert SourceFile.elixir_position_to_lsp("थिथि", {1, 3}) == {0, 2}
+      assert SourceFile.lsp_position_to_elixir("थिथि", {0, 2}) == {1, 3}
+    end
+
+    test "a name can be a key, atom, quoted text or a heredoc fragment" do
+      text = ~s([थि: :थि]; "थि"; x)
+      assert SourceFile.elixir_position_to_lsp(text, {1, 17}) == {0, 17}
+      assert SourceFile.lsp_position_to_elixir(text, {0, 17}) == {1, 17}
+
+      heredoc = ~S|"""
+थि abc
+"""|
+      assert SourceFile.elixir_position_to_lsp(heredoc, {2, 3}) == {1, 3}
+      assert SourceFile.lsp_position_to_elixir(heredoc, {1, 3}) == {2, 3}
+    end
+
     test "lsp_position_to_elixir empty" do
       assert {1, 1} == SourceFile.lsp_position_to_elixir("", {0, 0})
     end

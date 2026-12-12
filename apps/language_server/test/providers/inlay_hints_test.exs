@@ -28,7 +28,9 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
   @native_full_typing ElixirSense.Core.ElixirTypes.available?(:previous)
   defp native_full_typing?, do: @native_full_typing
 
-  defp hints(source, settings \\ %{}) do
+  @both_kinds %{"inlayHints" => %{"parameterNames" => %{"enabled" => true}}}
+
+  defp hints(source, settings \\ @both_kinds) do
     parser_context = ParserContextBuilder.from_string(source)
     range = SourceFile.full_range(parser_context.source_file)
 
@@ -45,7 +47,7 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       end: %Position{line: end_line, character: end_char}
     }
 
-    {:ok, hints} = InlayHints.inlay_hints(parser_context, range, settings: %{})
+    {:ok, hints} = InlayHints.inlay_hints(parser_context, range, settings: @both_kinds)
     hints
   end
 
@@ -387,6 +389,21 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       # 4 != 3 and the call would be skipped. Getting exactly the 3 params of
       # Enum.reduce/3 (enumerable, acc, fun) proves the fn body stayed intact.
       assert labels == ["enumerable:", "acc:", "fun:"]
+    end
+
+    test "parameter names are opt-in and types remain enabled by default" do
+      result = hints(wrap("total = 1 + 2\nMap.put(arg, :key, total)"), %{})
+      assert [] == param_labels(result)
+      assert ": integer()" in type_labels(result)
+    end
+
+    test "unary type tests skip redundant labels when parameters are enabled" do
+      assert [] ==
+               param_labels(
+                 hints(wrap("is_list(arg)\nKernel.is_integer(arg)\n:erlang.is_atom(arg)"))
+               )
+
+      assert "key:" in param_labels(hints(wrap("Map.put(arg, :key, 1)")))
     end
 
     test "respects the parameterNames toggle" do
@@ -930,7 +947,13 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
     end
 
     test "minimumTrust compiler does not affect parameter-name hints" do
-      settings = %{"inlayHints" => %{"variableTypes" => %{"minimumTrust" => "compiler"}}}
+      settings = %{
+        "inlayHints" => %{
+          "parameterNames" => %{"enabled" => true},
+          "variableTypes" => %{"minimumTrust" => "compiler"}
+        }
+      }
+
       labels = param_labels(hints(wrap("Map.put(acc, :key, 42)"), settings))
       assert "map:" in labels
       assert "key:" in labels
@@ -1019,7 +1042,10 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
 
     test "minimumTrust native does not affect parameter-name hints" do
       settings = %{
-        "inlayHints" => %{"variableTypes" => %{"minimumTrust" => "native"}}
+        "inlayHints" => %{
+          "parameterNames" => %{"enabled" => true},
+          "variableTypes" => %{"minimumTrust" => "native"}
+        }
       }
 
       labels = param_labels(hints(wrap("Map.put(acc, :key, 42)"), settings))
@@ -1137,6 +1163,209 @@ defmodule ElixirLS.LanguageServer.Providers.InlayHintsTest do
       assert String.contains?(captured, "compiler")
       assert String.contains?(captured, "native")
       assert String.contains?(captured, "bestEffort")
+    end
+  end
+
+  # The text the hint is inserted in front of: the rest of its line, counted
+  # in UTF-16 code units as the client does.
+  defp text_after(source, hint) do
+    line = source |> String.split("\n") |> Enum.at(hint.position.line)
+    utf16 = :unicode.characters_to_binary(line, :utf8, {:utf16, :big})
+    offset = hint.position.character * 2
+    rest = binary_part(utf16, offset, byte_size(utf16) - offset)
+    :unicode.characters_to_binary(rest, {:utf16, :big}, :utf8)
+  end
+
+  defp anchors(source, hints), do: Enum.map(hints, &{&1.label, text_after(source, &1)})
+
+  describe "positions on lines with non-ASCII text" do
+    # `थि` is one grapheme and two codepoints. The tokenizer counts the two
+    # codepoints, a string or a comment counts graphemes.
+    test "identifier with combining marks before the arguments" do
+      source = """
+      defmodule Sample do
+        def combine(left, right), do: left + right
+
+        def run(input) do
+          थि = String.length(input); combine(थि, 2)
+        end
+      end
+      """
+
+      params = source |> hints() |> Enum.filter(&(&1.kind == InlayHintKind.parameter()))
+
+      assert anchors(source, params) == [
+               {"string:", "input); combine(थि, 2)"},
+               {"left:", "थि, 2)"},
+               {"right:", "2)"}
+             ]
+    end
+
+    test "identifier and string with combining marks on one line" do
+      source = """
+      defmodule Sample do
+        def combine(left, right), do: left + right
+
+        def run(input) do
+          थि = "थि" <> input; n = String.length(थि); combine(n, :"थि"); combine(थि: 1, थि: n)
+        end
+      end
+      """
+
+      all = hints(source)
+      params = Enum.filter(all, &(&1.kind == InlayHintKind.parameter()))
+      types = Enum.filter(all, &(&1.kind == InlayHintKind.type()))
+
+      assert anchors(source, params) == [
+               {"string:", "थि); combine(n, :\"थि\"); combine(थि: 1, थि: n)"},
+               {"left:", "n, :\"थि\"); combine(थि: 1, थि: n)"},
+               {"right:", ":\"थि\"); combine(थि: 1, थि: n)"}
+             ]
+
+      assert {": binary()",
+              " = \"थि\" <> input; n = String.length(थि); combine(n, :\"थि\"); combine(थि: 1, थि: n)"} in anchors(
+               source,
+               types
+             )
+    end
+
+    test "type hint lands right after a name with combining marks" do
+      expr = if native_expr_typing?(), do: "byte_size(input)", else: "1 + 2"
+
+      source = """
+      defmodule Sample do
+        def run(input) do
+          थि = #{expr}
+          थि
+        end
+      end
+      """
+
+      types = source |> hints() |> Enum.filter(&(&1.kind == InlayHintKind.type()))
+      assert {": integer()", " = #{expr}"} in anchors(source, types)
+    end
+
+    test "emoji and decomposed accents in a string" do
+      expr = if native_expr_typing?(), do: "length(l)", else: "1 + 2"
+
+      source =
+        "defmodule Sample do\n  def run(l) do\n" <>
+          "    s = \"👩‍💻e\u0301\"; n = #{expr}; m = Enum.count(l)\n    {s, n, m}\n  end\nend\n"
+
+      all = hints(source)
+
+      assert {"enumerable:", "l)"} in anchors(source, all)
+      assert {": integer()", " = #{expr}; m = Enum.count(l)"} in anchors(source, all)
+    end
+  end
+
+  describe "request limits" do
+    @many_bindings Enum.map_join(1..400, "\n", &"v#{&1} = String.length(arg) + #{&1}")
+
+    test "an exhausted time budget returns the hints computed so far" do
+      source = wrap(@many_bindings)
+      parser_context = ParserContextBuilder.from_string(source)
+      range = SourceFile.full_range(parser_context.source_file)
+
+      # Give the control run enough time to type every binding on slower CI workers.
+      {:ok, all} =
+        InlayHints.inlay_hints(parser_context, range, settings: @both_kinds, budget_ms: 5_000)
+
+      {:ok, none} =
+        InlayHints.inlay_hints(parser_context, range, settings: @both_kinds, budget_ms: -1)
+
+      assert length(type_labels(all)) >= 400
+      # parameter names do not depend on the budget
+      assert type_labels(none) == []
+      assert param_labels(none) == param_labels(all)
+    end
+
+    test "a request that does not finish is stopped" do
+      source = wrap(@many_bindings)
+      parser_context = ParserContextBuilder.from_string(source)
+      range = SourceFile.full_range(parser_context.source_file)
+
+      log =
+        ExUnit.CaptureLog.capture_log(fn ->
+          # the server runs every request in a process of its own
+          {pid, monitor} =
+            spawn_monitor(fn ->
+              InlayHints.inlay_hints(parser_context, range,
+                settings: @both_kinds,
+                hard_limit_ms: 0
+              )
+            end)
+
+          assert_receive {:DOWN, ^monitor, :process, ^pid, :killed}, 5_000
+        end)
+
+      assert log =~ "exceeded 0ms"
+    end
+
+    test "the limits do not outlive the request" do
+      source = wrap("total = 1 + 2")
+      parser_context = ParserContextBuilder.from_string(source)
+      range = SourceFile.full_range(parser_context.source_file)
+      before = Process.info(self(), :max_heap_size)
+
+      assert {:ok, [_ | _]} =
+               InlayHints.inlay_hints(parser_context, range,
+                 settings: @both_kinds,
+                 hard_limit_ms: 50
+               )
+
+      assert Process.info(self(), :max_heap_size) == before
+      # the watchdog is gone, nothing stops this process afterwards
+      Process.sleep(150)
+    end
+
+    test "a spec with a recursive `when` constraint does not hang the request" do
+      source = """
+      defmodule Sample do
+        def run(code) do
+          case Code.Fragment.cursor_context(code) do
+            {:dot, path, hint} -> {path, hint}
+            {:alias, name} -> name
+            _ -> nil
+          end
+        end
+      end
+      """
+
+      parser_context = ParserContextBuilder.from_string(source)
+      range = SourceFile.full_range(parser_context.source_file)
+
+      {micros, {:ok, hints}} =
+        :timer.tc(fn -> InlayHints.inlay_hints(parser_context, range, settings: @both_kinds) end)
+
+      assert micros < 5_000_000
+      assert "code:" in param_labels(hints) or param_labels(hints) != []
+    end
+  end
+
+  describe "clause patterns" do
+    test "tuple patterns never show the stand-in for the matched value" do
+      source = """
+      defmodule Sample do
+        def run(x, key, list) do
+          case x do
+            {a, b} -> {a, b}
+          end
+
+          case :lists.keyfind(key, 1, list) do
+            {tag, value} -> {tag, value}
+            false -> :error
+          end
+
+          with {c, d} <- x do
+            {c, d}
+          end
+        end
+      end
+      """
+
+      labels = type_labels(hints(source))
+      refute Enum.any?(labels, &(&1 =~ ~r/variable_match|__\w+__/)), inspect(labels)
     end
   end
 end

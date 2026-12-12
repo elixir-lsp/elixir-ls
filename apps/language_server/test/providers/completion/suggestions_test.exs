@@ -2084,7 +2084,7 @@ defmodule ElixirLS.LanguageServer.Providers.Completion.SuggestionTest do
         |> Enum.filter(fn s -> s.type == :attribute end)
         |> Enum.map(fn %{name: name} -> name end)
 
-      assert list == ["@macrocallback", "@moduledoc", "@myattr"]
+      assert list == ["@macrocallback", "@moduledoc", "@moduletag", "@myattr"]
 
       list =
         Suggestion.suggestions(buffer, 5, 7)

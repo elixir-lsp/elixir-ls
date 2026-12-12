@@ -15,7 +15,7 @@ defmodule ElixirLS.LanguageServer.Providers.Hover do
           nil
 
         %{docs: docs, range: es_range} ->
-          lines = SourceFile.lines(source_file.text)
+          lines = SourceFile.position_index(source_file.text)
 
           %GenLSP.Structures.Hover{
             contents: contents(docs),
@@ -29,17 +29,12 @@ defmodule ElixirLS.LanguageServer.Providers.Hover do
   ## Helpers
 
   def build_range(lines, %{begin: {begin_line, begin_char}, end: {end_line, end_char}}) do
+    {sl, sc} = SourceFile.elixir_position_to_lsp(lines, {begin_line, begin_char})
+    {el, ec} = SourceFile.elixir_position_to_lsp(lines, {end_line, end_char})
+
     %GenLSP.Structures.Range{
-      start: %GenLSP.Structures.Position{
-        line: begin_line - 1,
-        character:
-          SourceFile.elixir_character_to_lsp(lines |> Enum.at(begin_line - 1, ""), begin_char)
-      },
-      end: %GenLSP.Structures.Position{
-        line: end_line - 1,
-        character:
-          SourceFile.elixir_character_to_lsp(lines |> Enum.at(end_line - 1, ""), end_char)
-      }
+      start: %GenLSP.Structures.Position{line: sl, character: sc},
+      end: %GenLSP.Structures.Position{line: el, character: ec}
     }
   end
 

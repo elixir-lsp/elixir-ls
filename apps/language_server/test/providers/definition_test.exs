@@ -8,6 +8,17 @@ defmodule ElixirLS.LanguageServer.Providers.DefinitionTest do
   require ElixirLS.Test.TextLoc
   import ElixirLS.LanguageServer.RangeUtils
 
+  test "Unicode identifier definition covers the whole name after a string" do
+    text = ~s|"👩‍💻"; थि = 1; थि|
+    parser_context = ParserContextBuilder.from_string(text)
+    {line, char} = SourceFile.lsp_position_to_elixir(text, {0, 17})
+
+    assert {:ok, %{range: location}} =
+             Definition.definition("file:///sample.ex", parser_context, line, char, File.cwd!())
+
+    assert location == range(0, 9, 0, 11)
+  end
+
   test "find definition remote function call" do
     file_path = FixtureHelpers.get_path("references_remote.ex")
     parser_context = ParserContextBuilder.from_path(file_path)

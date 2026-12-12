@@ -47,7 +47,8 @@ defmodule ElixirLS.LanguageServer.Server do
     FoldingRange,
     InlayHints,
     SelectionRanges,
-    CodeAction
+    CodeAction,
+    SemanticTokens
   }
 
   alias ElixirLS.Utils.Launch
@@ -1735,7 +1736,7 @@ defmodule ElixirLS.LanguageServer.Server do
              range: request_range
            }
          },
-         state = %__MODULE__{}
+         state = %__MODULE__{settings: %{"inlayHints" => %{"enabled" => true}}}
        ) do
     source_file = get_source_file(state, uri)
 
@@ -1743,13 +1744,68 @@ defmodule ElixirLS.LanguageServer.Server do
       if String.ends_with?(uri, [".ex", ".exs"]) or source_file.language_id in ["elixir"] do
         parser_context = Parser.parse_immediate(uri, source_file)
 
-        InlayHints.inlay_hints(parser_context, request_range, settings: state.settings || %{})
+        InlayHints.inlay_hints(parser_context, request_range, settings: state.settings)
       else
         {:ok, []}
       end
     end
 
     {:async, fun, state}
+  end
+
+  defp handle_request(%GenLSP.Requests.TextDocumentInlayHint{}, state), do: {:ok, [], state}
+
+  defp handle_request(
+         %GenLSP.Requests.TextDocumentSemanticTokensFull{
+           params: %GenLSP.Structures.SemanticTokensParams{
+             text_document: %GenLSP.Structures.TextDocumentIdentifier{uri: uri}
+           }
+         },
+         state = %__MODULE__{settings: %{"semanticTokens" => %{"enabled" => true}}}
+       ) do
+    source_file = get_source_file(state, uri)
+
+    fun = fn ->
+      if String.ends_with?(uri, [".ex", ".exs"]) or source_file.language_id in ["elixir"] do
+        SemanticTokens.full(source_file)
+      else
+        # TODO no support for eex
+        {:ok, %GenLSP.Structures.SemanticTokens{data: []}}
+      end
+    end
+
+    {:async, fun, state}
+  end
+
+  defp handle_request(
+         %GenLSP.Requests.TextDocumentSemanticTokensRange{
+           params: %GenLSP.Structures.SemanticTokensRangeParams{
+             text_document: %GenLSP.Structures.TextDocumentIdentifier{uri: uri},
+             range: range
+           }
+         },
+         state = %__MODULE__{settings: %{"semanticTokens" => %{"enabled" => true}}}
+       ) do
+    source_file = get_source_file(state, uri)
+
+    fun = fn ->
+      if String.ends_with?(uri, [".ex", ".exs"]) or source_file.language_id in ["elixir"] do
+        SemanticTokens.range(source_file, range)
+      else
+        # TODO no support for eex
+        {:ok, %GenLSP.Structures.SemanticTokens{data: []}}
+      end
+    end
+
+    {:async, fun, state}
+  end
+
+  defp handle_request(%{__struct__: type}, state)
+       when type in [
+              GenLSP.Requests.TextDocumentSemanticTokensFull,
+              GenLSP.Requests.TextDocumentSemanticTokensRange
+            ] do
+    {:ok, %GenLSP.Structures.SemanticTokens{data: []}, state}
   end
 
   defp handle_request(
@@ -1880,7 +1936,17 @@ defmodule ElixirLS.LanguageServer.Server do
       },
       folding_range_provider: true,
       code_action_provider: true,
-      call_hierarchy_provider: true
+      call_hierarchy_provider: true,
+      # A sparse overlay over TextMate coloring — pointless for clients that replace syntax
+      # coloring with semantic tokens (explicit augmentsSyntaxTokens: false), so skip it there.
+      semantic_tokens_provider:
+        if ClientCapabilities.semantic_tokens_augments_syntax_tokens?() do
+          %GenLSP.Structures.SemanticTokensOptions{
+            legend: SemanticTokens.legend(),
+            full: true,
+            range: true
+          }
+        end
     }
   end
 
@@ -2367,8 +2433,27 @@ defmodule ElixirLS.LanguageServer.Server do
     :ok
   end
 
+  defp active_feature(%{"enabled" => true} = options), do: options
+  defp active_feature(_), do: nil
+
+  # The client may request decorations before the initial configuration arrives.
+  # Refresh asynchronously so the server can process the client's response.
+  defp refresh_editor_features(previous, settings) do
+    if active_feature(previous["inlayHints"]) != active_feature(settings["inlayHints"]) and
+         ClientCapabilities.inlay_hint_refresh_support?() do
+      spawn(fn -> JsonRpc.inlay_hint_refresh_request() end)
+    end
+
+    if active_feature(previous["semanticTokens"]) != active_feature(settings["semanticTokens"]) and
+         ClientCapabilities.semantic_tokens_refresh_support?() do
+      spawn(fn -> JsonRpc.semantic_tokens_refresh_request() end)
+    end
+  end
+
   defp set_settings(state = %__MODULE__{settings: prev_settings}, settings)
        when settings != prev_settings do
+    refresh_editor_features(prev_settings, settings)
+
     enable_dialyzer =
       ElixirLS.LanguageServer.Dialyzer.Utils.check_support() == :ok and
         Map.get(settings, "autoBuild", true) == true and
@@ -2496,7 +2581,7 @@ defmodule ElixirLS.LanguageServer.Server do
         "elixir_ls.envVariables" => to_string(Map.get(settings, "envVariables", %{}) != %{}),
         "elixir_ls.mixEnv" => to_string(Map.get(settings, "mixEnv", "test")),
         "elixir_ls.mixTarget" => to_string(Map.get(settings, "mixTarget", "host")),
-        "elixir_ls.stdlibSrcDir" => stdlib_src_dir,
+        "elixir_ls.stdlibSrcDir" => to_string(stdlib_src_dir != ""),
         "elixir_ls.dialyzerFormat" =>
           if(Map.get(settings, "dialyzerEnabled", true),
             do: Map.get(settings, "dialyzerFormat", "dialyxir_long"),

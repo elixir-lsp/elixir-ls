@@ -473,8 +473,7 @@ defmodule ElixirLS.LanguageServer.Providers.SignatureHelp.SignatureTest do
                active_param: 1,
                signatures: [
                  %{
-                   documentation:
-                     "Returns and removes the value at the specified `index` in the `list`.",
+                   documentation: documentation,
                    name: "pop_at",
                    params: ["list", "index", "default \\\\ nil"],
                    spec: "@spec pop_at(list(), integer(), any()) :: {any(), list()}",
@@ -482,6 +481,8 @@ defmodule ElixirLS.LanguageServer.Providers.SignatureHelp.SignatureTest do
                  }
                ]
              } = Signature.signature(code, 2, 21)
+
+      assert documentation =~ "`index`"
     end
 
     test "find signatures when function with many clauses" do

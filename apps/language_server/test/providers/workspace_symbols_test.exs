@@ -33,12 +33,7 @@ defmodule ElixirLS.LanguageServer.Providers.WorkspaceSymbolsTest do
   test "empty query", %{server: server} do
     in_fixture(Path.join(__DIR__, ".."), "workspace_symbols", fn ->
       initialize(server)
-
-      assert_receive %{
-                       "method" => "window/logMessage",
-                       "params" => %{"message" => "Compile took" <> _}
-                     },
-                     20000
+      wait_for_symbol_index()
 
       assert {:ok, list} = WorkspaceSymbols.symbols("")
       assert is_list(list)
@@ -49,12 +44,7 @@ defmodule ElixirLS.LanguageServer.Providers.WorkspaceSymbolsTest do
   test "returns modules", %{server: server} do
     in_fixture(Path.join(__DIR__, ".."), "workspace_symbols", fn ->
       initialize(server)
-
-      assert_receive %{
-                       "method" => "window/logMessage",
-                       "params" => %{"message" => "Compile took" <> _}
-                     },
-                     20000
+      wait_for_symbol_index()
 
       assert {:ok, list} = WorkspaceSymbols.symbols("ElixirLS.LanguageServer.Fixtures.")
 
@@ -78,12 +68,7 @@ defmodule ElixirLS.LanguageServer.Providers.WorkspaceSymbolsTest do
   test "returns functions", %{server: server} do
     in_fixture(Path.join(__DIR__, ".."), "workspace_symbols", fn ->
       initialize(server)
-
-      assert_receive %{
-                       "method" => "window/logMessage",
-                       "params" => %{"message" => "Compile took" <> _}
-                     },
-                     20000
+      wait_for_symbol_index()
 
       assert {:ok, list} = WorkspaceSymbols.symbols("ElixirLS.LanguageServer.Fixtures.")
 
@@ -116,12 +101,7 @@ defmodule ElixirLS.LanguageServer.Providers.WorkspaceSymbolsTest do
   test "returns types", %{server: server} do
     in_fixture(Path.join(__DIR__, ".."), "workspace_symbols", fn ->
       initialize(server)
-
-      assert_receive %{
-                       "method" => "window/logMessage",
-                       "params" => %{"message" => "Compile took" <> _}
-                     },
-                     20000
+      wait_for_symbol_index()
 
       assert {:ok, list} = WorkspaceSymbols.symbols("ElixirLS.LanguageServer.Fixtures.")
 
@@ -159,12 +139,7 @@ defmodule ElixirLS.LanguageServer.Providers.WorkspaceSymbolsTest do
   test "returns callbacks", %{server: server} do
     in_fixture(Path.join(__DIR__, ".."), "workspace_symbols", fn ->
       initialize(server)
-
-      assert_receive %{
-                       "method" => "window/logMessage",
-                       "params" => %{"message" => "Compile took" <> _}
-                     },
-                     20000
+      wait_for_symbol_index()
 
       assert {:ok, list} = WorkspaceSymbols.symbols("ElixirLS.LanguageServer.Fixtures.")
 
@@ -199,5 +174,13 @@ defmodule ElixirLS.LanguageServer.Providers.WorkspaceSymbolsTest do
                    "ElixirLS.LanguageServer.Fixtures.WorkspaceSymbols.some_macrocallback/1")
              )
     end)
+  end
+
+  # The build completes before the asynchronous symbol index is available for queries.
+  defp wait_for_symbol_index do
+    unless :sys.get_state(WorkspaceSymbols).modules_indexed do
+      Process.sleep(10)
+      wait_for_symbol_index()
+    end
   end
 end

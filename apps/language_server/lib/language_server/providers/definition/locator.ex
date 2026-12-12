@@ -12,6 +12,7 @@ defmodule ElixirLS.LanguageServer.Providers.Definition.Locator do
   typespecs, variables and attributes.
   """
 
+  alias ElixirLS.LanguageServer.SourceFile
   alias ElixirSense.Core.Binding
   require ElixirSense.Core.Introspection, as: Introspection
   alias ElixirSense.Core.Metadata
@@ -85,7 +86,7 @@ defmodule ElixirLS.LanguageServer.Providers.Definition.Locator do
             line: definition_line,
             column: definition_column,
             end_line: definition_line,
-            end_column: definition_column + String.length(to_string(variable))
+            end_column: definition_column + SourceFile.identifier_length(variable)
           }
         else
           # find local call
@@ -113,7 +114,7 @@ defmodule ElixirLS.LanguageServer.Providers.Definition.Locator do
             line: line,
             column: column,
             end_line: line,
-            end_column: column + 1 + String.length(to_string(attribute))
+            end_column: column + 1 + SourceFile.identifier_length(attribute)
           }
         end
 

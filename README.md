@@ -22,10 +22,29 @@ This repo is a community-maintained fork. The original repository [JakeBecker/el
 - Find references to functions and modules (Thanks to @mattbaker)
 - Quick symbol lookup in file (Thanks to @mattbaker)
 - Quick symbol lookup in workspace and stdlib (both Elixir and erlang) (@lukaszsamson)
+- Optional [inlay hints and semantic highlighting](#inlay-hints-and-semantic-highlighting)
 
 ![Screenshot](images/screenshot.png?raw=true)
 
 Note: On its first run, Dialyzer will build a PLT cache.  This will take a considerable amount of CPU time (usually 10+ minutes). After that is complete, the CPU usage will go back to normal. Alternatively, instead of waiting you can disable Dialyzer in the settings.
+
+## Inlay hints and semantic highlighting
+
+Both features are off by default. Enable either independently in your editor’s ElixirLS configuration. For LSP clients that send nested settings, use the following structure.
+
+```json
+{
+  "elixirLS": {
+    "inlayHints": { "enabled": true },
+    "semanticTokens": { "enabled": true }
+  }
+}
+```
+
+For `workspace/configuration` requests for the `elixirLS` section, return the inner object. Clients that support refresh apply changes without reopening the document.
+
+- **Inlay hints** show inferred variable types at bindings. To also show parameter names at call sites, enable `elixirLS.inlayHints.parameterNames.enabled`. For parameter names only, disable `elixirLS.inlayHints.variableTypes.enabled`. The main switch takes precedence over both settings.
+- **Semantic highlighting** adds colors for Elixir symbols such as modules, functions and types. It requires a client that supports augmenting syntax highlighting. Turning it off leaves syntax highlighting intact.
 
 ## IDE plugins
 
@@ -117,25 +136,22 @@ ElixirLS supports the last five released versions of Elixir (per the [Elixir com
 
 Supported combinations of Elixir × OTP:
 
-| Elixir / OTP |  26  |  27  |  28  |  29  |
-| :----------: | :--: | :--: | :--: | :--: |
-|     1.16     |  ✓   |      |      |      |
-|     1.17     |  ✓   |  ✓   |      |      |
-|     1.18     |  ✓   |  ✓   |      |      |
-|     1.19     |  ✓   |  ✓   |  ✓   |      |
-|     1.20     |      |  ✓   |  ✓   |  ✓   |
+| Elixir / OTP |  27  |  28  |  29  |
+| :----------: | :--: | :--: | :--: |
+|     1.17     |  ✓   |      |      |
+|     1.18     |  ✓   |      |      |
+|     1.19     |  ✓   |  ✓   |      |
+|     1.20     |  ✓   |  ✓   |  ✓   |
+|     1.21     |  ✓   |  ✓   |  ✓   |
 
-Notes:
-
-- OTP 26.0.0 – 26.0.1 are not supported on any Elixir version (see [#886](https://github.com/elixir-lsp/elixir-ls/issues/886)).
-- OTP 26.0.2 – 26.1.2 work on \*nix only (see [#927](https://github.com/elixir-lsp/elixir-ls/issues/927), [#1023](https://github.com/elixir-lsp/elixir-ls/issues/1023)). Use OTP 26.2.0 or later on Windows.
+- Elixir 1.21 support is currently tested against 1.21.0-rc.0.
 - Elixir 1.18.4 nominally lists OTP 28 as supported but the Elixir team retracted that combination; treat OTP 28 with Elixir 1.18 as unsupported and prefer Elixir 1.19+ if you need OTP 28.
 
 ### Previously supported
 
-Older Elixir versions are no longer compatible with the current ElixirLS release. Pin to the last working tag if you cannot upgrade:
+For an older Elixir version, use the last ElixirLS release series that supported it.
 
-| Elixir Versions | Last working ElixirLS |
+| Elixir Versions | Last supported ElixirLS |
 | :-------------: | :-------------------: |
 |     ≤ 1.5       |        v0.1.0         |
 |      1.6        |        v0.2.24        |
@@ -147,6 +163,7 @@ Older Elixir versions are no longer compatible with the current ElixirLS release
 |      1.13       |        v0.26.4        |
 |      1.14       |        v0.29.3        |
 |      1.15       |        v0.30.x        |
+|      1.16       |        v0.31.x        |
 
 ### Version management
 
