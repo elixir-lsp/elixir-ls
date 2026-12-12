@@ -80,6 +80,8 @@ defmodule ElixirLS.LanguageServer.ServerInlayHintsTest do
         assert_receive %{"id" => ^id, "result" => result}, 5000
         if enabled, do: assert([%{"label" => ": integer()"}] = result), else: assert(result == [])
       end
+
+      wait_until_compiled(server)
     end)
   end
 
